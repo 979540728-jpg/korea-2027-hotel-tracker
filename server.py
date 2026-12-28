@@ -17,6 +17,7 @@ from urllib.parse import urlparse
 from fetch_prices import (
     CHART_PNG_PATH,
     DASHBOARD_HTML_PATH,
+    OUT_DIR,
     WECHAT_PREVIEW_PATH,
     build_state_payload,
     load_config,
@@ -124,6 +125,11 @@ class TrackerHandler(BaseHTTPRequestHandler):
         if p == "/latest_chart.png":
             self._serve_file(CHART_PNG_PATH, "image/png")
             return
+        if p.startswith("/hotel_photos/"):
+            fname = Path(p).name
+            if fname and fname.lower().endswith((".jpg", ".jpeg", ".png", ".webp")):
+                self._serve_file(OUT_DIR / "hotel_photos" / fname, "image/jpeg")
+                return
         if p in ("/wechat_preview", "/wechat_card_preview.html"):
             self._serve_file(WECHAT_PREVIEW_PATH, "text/html; charset=utf-8")
             return

@@ -1169,69 +1169,58 @@ def _render_wechat_city_block(city_label: str, date_label: str, accent: str, hot
     for h in sorted(hotels, key=lambda x: x["primary_rate"] if x.get("primary_rate") is not None else 9e9):
         pr = h.get("primary_rate")
         is_trip = bool(h.get("primary_is_trip"))
-        tax_n = h.get("est_tax_inc_night")
         tot3 = h.get("est_3n_total")
         vend = (h.get("primary_source") or "--").replace(".com", "")
-        tgt = int(h.get("target_price_cny") or 0)
         color = h["color"]
+        tagline = h.get("wechat_tagline") or h.get("highlight_title") or ""
 
         delta = h.get("prev_delta")
-        if delta is None:
-            d_badge = '<span style="background:#eef2f7;color:#475569;padding:1px 6px;border-radius:8px;font-size:11px;">首日</span>'
-        elif round(delta) < 0:
-            d_badge = f'<span style="background:#dcfce7;color:#047857;padding:1px 6px;border-radius:8px;font-size:11px;font-weight:bold;">降¥{abs(int(round(delta)))}</span>'
-        elif round(delta) > 0:
-            d_badge = f'<span style="background:#fee2e2;color:#b91c1c;padding:1px 6px;border-radius:8px;font-size:11px;font-weight:bold;">涨¥{int(round(delta))}</span>'
-        else:
-            d_badge = '<span style="background:#eef2f7;color:#475569;padding:1px 6px;border-radius:8px;font-size:11px;">持平</span>'
+        d_badge = ""
+        if delta is not None and round(delta) < 0:
+            d_badge = f'<span style="background:#dcfce7;color:#047857;padding:1px 6px;border-radius:8px;font-size:11px;font-weight:bold;">降¥{abs(int(round(delta)))}</span> '
+        elif delta is not None and round(delta) > 0:
+            d_badge = f'<span style="background:#fee2e2;color:#b91c1c;padding:1px 6px;border-radius:8px;font-size:11px;font-weight:bold;">涨¥{int(round(delta))}</span> '
+        elif h.get("is_target_hit"):
+            d_badge = '<span style="background:#dcfce7;color:#047857;padding:1px 6px;border-radius:8px;font-size:11px;font-weight:bold;">达标</span> '
 
-        src_badge = (
-            ' <span style="background:#e0f2fe;color:#0369a1;padding:1px 5px;border-radius:6px;font-size:10px;font-weight:bold;">Trip.com</span>'
+        ref_cap = (
+            ""
             if is_trip
-            else f' <span style="background:#fef3c7;color:#92400e;padding:1px 5px;border-radius:6px;font-size:10px;font-weight:bold;">缺Trip·参考{html_lib.escape(vend)}</span>'
-        )
-        hit_tag = (
-            ' <span style="background:#d1fae5;color:#065f46;padding:1px 5px;border-radius:6px;font-size:10px;font-weight:bold;">达标</span>'
-            if h.get("is_target_hit")
-            else ""
+            else f' <span style="color:#b45309;font-size:10px;font-weight:normal;">(参考{html_lib.escape(vend)})</span>'
         )
 
         pct = int(round((pr / max_r) * 100)) if (pr is not None and max_r > 0) else 0
         pct = max(14, min(100, pct))
         bar_html = (
-            f'<div style="width:{pct}%;height:6px;background:{color};border-radius:4px;"></div>'
+            f'<div style="width:{pct}%;height:5px;background:{color};border-radius:4px;"></div>'
             if is_trip
-            else f'<div style="width:{pct}%;height:0;border-top:3px dashed {color};margin-top:2px;"></div>'
+            else f'<div style="width:{pct}%;height:0;border-top:2.5px dashed {color};margin-top:1px;"></div>'
         )
-        hist_vals = [int(round(p["primary_rate"])) for p in (h.get("history") or []) if p.get("primary_rate") is not None][-4:]
-        trend_str = "→".join(f"¥{v}" for v in hist_vals) if len(hist_vals) >= 2 else f"目标税前 ¥{tgt}"
 
         urls = h.get("twin_booking_urls") or {}
-        ctrip_m = urls.get("ctrip_mobile") or urls.get("trip") or "#"
-        trip_u = urls.get("trip") or "#"
-        book_u = urls.get("booking") or "#"
+        ctrip_m = urls.get("ctrip_mobile") or urls.get("ctrip_pc") or "#"
 
+        tot3_txt = f"预估 3 晚含税 ¥{tot3:,}" if tot3 else "暂无报价"
         rows_html.append(
-            f'<tr><td style="padding:8px 0;border-bottom:1px solid #edf2f7;">'
-            f'<div style="font-size:13px;font-weight:bold;color:#0f2137;">'
+            f'<tr><td style="padding:9px 0;border-bottom:1px solid #edf2f7;">'
+            f'<div style="font-size:13.5px;font-weight:bold;color:#0f2137;">'
             f'<span style="display:inline-block;width:8px;height:8px;border-radius:4px;background:{color};margin-right:5px;"></span>'
-            f'{html_lib.escape(h["name"])}{src_badge}{hit_tag}'
-            f'<span style="float:right;">{d_badge} '
+            f'{html_lib.escape(h["name"])}{ref_cap}'
+            f'<span style="float:right;">{d_badge}'
             f'<b style="font-size:15px;color:{color};">¥{int(round(pr)) if pr is not None else "--"}</b>'
             f'<span style="font-size:11px;color:#64748b;font-weight:normal;">/晚</span></span></div>'
-            f'<div style="clear:both;margin:5px 0 4px;background:#edf2f7;border-radius:4px;height:6px;">{bar_html}</div>'
-            f'<div style="font-size:11px;color:#475569;">'
-            f'含税约¥{tax_n if tax_n else "--"} · 3晚¥{tot3 if tot3 else "--"}'
-            f'<span style="float:right;color:#64748b;">{html_lib.escape(trend_str)}</span></div>'
-            f'<div style="clear:both;padding-top:3px;font-size:11px;">'
-            f'<a href="{html_lib.escape(ctrip_m)}" style="color:#0e7490;text-decoration:none;font-weight:bold;">国内携程查双床</a>'
-            f' | <a href="{html_lib.escape(trip_u)}" style="color:#2563eb;text-decoration:none;">Trip.com</a></div>'
+            f'<div style="clear:both;margin:5px 0 4px;background:#edf2f7;border-radius:4px;height:5px;">{bar_html}</div>'
+            f'<div style="font-size:11.5px;color:#334860;line-height:1.45;">{html_lib.escape(tagline)}</div>'
+            f'<div style="padding-top:3px;font-size:11px;color:#64748b;">'
+            f'{tot3_txt}'
+            f'<span style="float:right;"><a href="{html_lib.escape(ctrip_m)}" style="color:#0e7490;text-decoration:none;font-weight:bold;">去携程查双床 ↗</a></span>'
+            f'</div>'
             f'</td></tr>'
         )
 
     return (
         f'<div style="background:#ffffff;border:1px solid #d9e4ef;border-radius:14px;padding:12px 14px;margin-bottom:12px;">'
-        f'<table width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:6px;"><tr>'
+        f'<table width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:4px;"><tr>'
         f'<td><span style="background:{accent};color:#ffffff;font-size:12px;font-weight:bold;padding:3px 9px;border-radius:10px;">{city_label}</span></td>'
         f'<td align="right" style="font-size:12px;color:#64748b;font-weight:bold;">{date_label}</td>'
         f'</tr></table>'
@@ -1524,6 +1513,7 @@ def render_all_outputs(cfg: Dict[str, Any]) -> Tuple[Dict[str, Any], int]:
         out_path=DASHBOARD_HTML_PATH,
         copy_path=copy_path,
         docs_path=DOCS_INDEX_PATH,
+        photos_dir=DOCS_DIR / "hotel_photos",
     )
     wechat_chars = write_wechat_preview(payload, WECHAT_PREVIEW_PATH, dashboard_url=secrets["dashboard_url"])
 
