@@ -1,0 +1,79 @@
+name: Korea 2027 Hotel 6h Price Tracker
+
+on:
+  schedule:
+    # Exact 00:05, 06:05, 12:05, 18:05 Asia/Shanghai (UTC+8)
+    - cron: '5 4,10,16,22 * * *'
+  workflow_dispatch:
+    inputs:
+      force_push:
+        description: '立即推送微信行情卡片（即使处于仅降价推送模式）'
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: korea-2027-hotel-price-tracker
+  cancel-in-progress: false
+
+jobs:
+  track-prices:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Chinese fonts for Pillow PNG chart
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fonts-wqy-zenhei
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Fetch live OTA prices and render charts/dashboard
+        env:
+          DASHBOARD_URL: ${{ secrets.DASHBOARD_URL }}
+        run: python fetch_prices.py --no-push
+
+      - name: Commit and push updated DB, charts, and GitHub Pages docs
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add prices.db docs/index.html docs/latest_chart.png docs/.nojekyll out/latest_chart.png out/hotel_price_dashboard.html out/wechat_card_preview.html
+          if git diff --cached --quiet; then
+            echo "No price/artifact changes to commit."
+          else
+            TS=$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M')
+            git commit -m "chore(prices): update 8-hotel snapshot ($TS CST)"
+            git pull --rebase origin main || true
+            git push origin HEAD:main
+          fi
+
+      - name: Wait briefly for GitHub Pages PNG update (when DASHBOARD_URL is configured)
+        env:
+          DASHBOARD_URL: ${{ secrets.DASHBOARD_URL }}
+        run: |
+          if [ -n "$DASHBOARD_URL" ]; then
+            echo "DASHBOARD_URL configured; waiting 20s for GitHub Pages deploy..."
+            sleep 20
+          fi
+
+      - name: Send WeChat PushPlus / ServerChan notification
+        env:
+          PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
+          PUSHPLUS_TOPIC: ${{ secrets.PUSHPLUS_TOPIC }}
+          SERVERCHAN_SENDKEY: ${{ secrets.SERVERCHAN_SENDKEY }}
+          DASHBOARD_URL: ${{ secrets.DASHBOARD_URL }}
+          FORCE_PUSH: ${{ github.event_name == 'workflow_dispatch' && inputs.force_push == true }}
+        run: python fetch_prices.py --push-only
