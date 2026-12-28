@@ -376,11 +376,35 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
       border-top: 2.6px solid currentColor;
       flex-shrink: 0;
     }}
-    .swatch-line.dashed {{ border-top-style: dashed; }}
-    .ref-cap {{
+    .swatch-muted {{
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #94a3b8;
+      flex-shrink: 0;
+    }}
+    .no-trip-cap {{
       font-size: 10.5px;
-      color: var(--warn);
+      color: #64748b;
       font-weight: 600;
+    }}
+    .legend-chip.no-quote {{
+      background: #f1f5f9;
+      color: #64748b;
+      cursor: default;
+      opacity: 0.82;
+    }}
+    .no-trip-badge {{
+      display: inline-block;
+      margin-top: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 8px;
+      border-radius: 8px;
+      background: #f1f5f9;
+      color: #475569;
+      border: 1px solid #cbd5e1;
+      white-space: nowrap;
     }}
     .svg-box {{
       position: relative;
@@ -634,11 +658,6 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
     .delta-pill.good {{ background: var(--good-soft); color: #065f46; }}
     .delta-pill.bad {{ background: var(--bad-soft); color: #991b1b; }}
     .delta-pill.warn {{ background: var(--warn-soft); color: #92400e; }}
-    .fallback-note {{
-      font-size: 11px;
-      color: var(--warn);
-      font-weight: 600;
-    }}
 
     .editorial-why {{
       font-size: 13.5px;
@@ -789,7 +808,7 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
           </div>
           <h1>2027 韩国冬日选房 &amp; 携程系追价看板</h1>
           <p class="hero-sub">
-            <span id="hero-hotel-count">16</span> 家精选酒店亮点与双床取舍一目了然，折线图每 3 小时自动追踪携程系价格走势。
+            <span id="hero-hotel-count">16</span> 家精选候选 · 仅追踪海外 Trip.com 实时税前均价（绝不混其他平台）· 点击直达国内携程双床房
             <a id="link-png" href="./latest_chart.png" target="_blank" style="display:none;">查看高清长图 ↗</a>
           </p>
         </div>
@@ -845,7 +864,7 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
 
     <!-- Sleek 1-Line Footnote -->
     <footer class="footnote" style="margin-top:8px;">
-      折线主线追踪携程系 Trip.com 实时税前均价（虚线为暂缺 Trip.com 酒店的参考平台底价，淡横虚线为目标价），实际双床房型与会员券后价以国内携程页为准 · GitHub Actions 每 3 小时自动巡检
+      仅追踪海外 Trip.com 实时税前均价（绝不混其他平台，浅横虚线为目标价）· 点击卡片直达国内携程双床房 · GitHub Actions 每 3 小时自动巡检
     </footer>
   </div>
 
@@ -978,7 +997,7 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
       const idx = arr.indexOf(hotelId);
       if (idx >= 0) arr.splice(idx, 1);
       else arr.push(hotelId);
-      const cityCount = (DATA.hotels || []).filter(h => h.city === city).length;
+      const cityCount = (DATA.hotels || []).filter(h => h.city === city && h.primary_rate != null).length;
       if (cityCount > 0 && arr.length >= cityCount) {{
         STATE.selectedHotels[city] = [];
       }} else {{
@@ -1158,13 +1177,13 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
 
       const signals = [];
       (DATA.hotels || []).forEach(h => {{
-        const pr = h.primary_rate != null ? h.primary_rate : h.min_rate;
+        const pr = h.primary_rate;
         if (h.sold_out_badge) {{
           signals.push(`${{h.name}} ${{h.sold_out_badge}}`);
-        }} else if (h.is_drop_alert && h.prev_delta != null) {{
+        }} else if (pr != null && h.is_drop_alert && h.prev_delta != null) {{
           signals.push(`${{h.name}} 较上次降 ¥${{Math.abs(Math.round(h.prev_delta))}}/晚${{h.is_target_hit ? '（已达目标价）' : ''}}`);
-        }} else if (h.is_target_hit && pr != null) {{
-          signals.push(`${{h.name}} 现价 ${{fmtCny(transformVal(pr, h))}} 已达目标价`);
+        }} else if (pr != null && h.is_target_hit) {{
+          signals.push(`${{h.name}} Trip.com 现价 ${{fmtCny(transformVal(pr, h))}} 已达目标价`);
         }}
       }});
       const strip = document.getElementById('signal-strip');
@@ -1228,17 +1247,21 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
       const vals = [];
       hotels.forEach(h => {{
         if (hasFilter && !selected.includes(h.id)) return;
+        let hasPts = false;
         (h.history || []).forEach(pt => {{
-          const rawP = pt.primary_rate != null ? pt.primary_rate : pt.min_rate;
+          const rawP = pt.trip_rate != null ? pt.trip_rate : pt.primary_rate;
           const tv = transformVal(rawP, h);
-          if (tv != null) vals.push(tv);
+          if (tv != null) {{
+            vals.push(tv);
+            hasPts = true;
+          }}
         }});
-        if (h.target_price_cny > 0) vals.push(transformVal(h.target_price_cny, h));
+        if (hasPts && h.target_price_cny > 0) vals.push(transformVal(h.target_price_cny, h));
       }});
       if (!vals.length) {{
         hotels.forEach(h => {{
           (h.history || []).forEach(pt => {{
-            const rawP = pt.primary_rate != null ? pt.primary_rate : pt.min_rate;
+            const rawP = pt.trip_rate != null ? pt.trip_rate : pt.primary_rate;
             const tv = transformVal(rawP, h);
             if (tv != null) vals.push(tv);
           }});
@@ -1261,9 +1284,11 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
         svgParts.push(`<text x="${{padL - 10}}" y="${{(y + 4).toFixed(1)}}" text-anchor="end" fill="#64748b" font-size="11.5" font-weight="600">${{fmtCny(t)}}</text>`);
       }});
 
-      // Subtle dashed target reference lines (crisper when specific hotels are selected)
+      // Subtle dashed target reference lines (only for hotels with plotted Trip.com data)
       hotels.forEach(h => {{
         if (!h.target_price_cny) return;
+        const hasTripPts = (h.history || []).some(pt => (pt.trip_rate != null || pt.primary_rate != null));
+        if (!hasTripPts) return;
         if (hasFilter && !selected.includes(h.id)) return;
         const y = yOf(transformVal(h.target_price_cny, h));
         if (y < padT || y > H - padB) return;
@@ -1274,7 +1299,7 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
       const snapIndexMap = {{}};
       snaps.forEach((s, i) => {{ snapIndexMap[s.id] = i; }});
 
-      // Draw dimmed curves first, then highlighted curves on top!
+      // Draw dimmed curves first, then highlighted curves on top (PURE SOLID Trip.com curves only!)
       const ordered = hotels.slice().sort((a, b) => {{
         const aSel = !hasFilter || selected.includes(a.id) ? 1 : 0;
         const bSel = !hasFilter || selected.includes(b.id) ? 1 : 0;
@@ -1284,33 +1309,27 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
       ordered.forEach(h => {{
         const isSel = !hasFilter || selected.includes(h.id);
         const opacity = isSel ? 1 : 0.13;
-        const isTrip = !!h.primary_is_trip;
         const pts = (h.history || [])
-          .filter(pt => (pt.primary_rate != null || pt.min_rate != null) && snapIndexMap[pt.snapshot_id] != null)
+          .filter(pt => (pt.trip_rate != null || pt.primary_rate != null) && snapIndexMap[pt.snapshot_id] != null)
           .map(pt => {{
             const sIdx = snapIndexMap[pt.snapshot_id];
-            const rawP = pt.primary_rate != null ? pt.primary_rate : pt.min_rate;
+            const rawP = pt.trip_rate != null ? pt.trip_rate : pt.primary_rate;
             return {{ sIdx, x: xOf(sIdx), y: yOf(transformVal(rawP, h)), pt }};
           }});
 
         if (pts.length === 1) {{
           const p = pts[0];
           svgParts.push(`<circle cx="${{p.x.toFixed(1)}}" cy="${{p.y.toFixed(1)}}" r="9" fill="${{h.color}}" fill-opacity="0.18" opacity="${{opacity}}" />`);
-          svgParts.push(`<circle cx="${{p.x.toFixed(1)}}" cy="${{p.y.toFixed(1)}}" r="5.4" fill="${{isTrip ? h.color : '#ffffff'}}" stroke="${{isTrip ? '#ffffff' : h.color}}" stroke-width="2.3" opacity="${{opacity}}" />`);
+          svgParts.push(`<circle cx="${{p.x.toFixed(1)}}" cy="${{p.y.toFixed(1)}}" r="5.4" fill="${{h.color}}" stroke="#ffffff" stroke-width="2.3" opacity="${{opacity}}" />`);
         }} else if (pts.length >= 2) {{
           const d = pts.map((p, i) => (i === 0 ? 'M' : 'L') + p.x.toFixed(1) + ',' + p.y.toFixed(1)).join(' ');
-          const dashAttr = isTrip ? '' : ' stroke-dasharray="6 4"';
           const sw = (hasFilter && isSel) ? 3.4 : (isSel ? 2.5 : 1.8);
-          svgParts.push(`<path d="${{d}}" fill="none" stroke="${{h.color}}" stroke-width="${{sw}}"${{dashAttr}} stroke-linecap="round" stroke-linejoin="round" opacity="${{opacity}}" />`);
+          svgParts.push(`<path d="${{d}}" fill="none" stroke="${{h.color}}" stroke-width="${{sw}}" stroke-linecap="round" stroke-linejoin="round" opacity="${{opacity}}" />`);
           const showAllDots = pts.length <= 28;
           pts.forEach((p, idx) => {{
             if (showAllDots || idx === pts.length - 1) {{
               const isLast = idx === pts.length - 1;
-              if (isTrip) {{
-                svgParts.push(`<circle cx="${{p.x.toFixed(1)}}" cy="${{p.y.toFixed(1)}}" r="${{isLast ? 4.8 : 3.0}}" fill="${{h.color}}" stroke="#ffffff" stroke-width="${{isLast ? 2 : 1.2}}" opacity="${{opacity}}" />`);
-              }} else {{
-                svgParts.push(`<circle cx="${{p.x.toFixed(1)}}" cy="${{p.y.toFixed(1)}}" r="${{isLast ? 4.8 : 3.0}}" fill="#ffffff" stroke="${{h.color}}" stroke-width="${{isLast ? 2.2 : 1.6}}" opacity="${{opacity}}" />`);
-              }}
+              svgParts.push(`<circle cx="${{p.x.toFixed(1)}}" cy="${{p.y.toFixed(1)}}" r="${{isLast ? 4.8 : 3.0}}" fill="${{h.color}}" stroke="#ffffff" stroke-width="${{isLast ? 2 : 1.2}}" opacity="${{opacity}}" />`);
             }}
           }});
         }}
@@ -1338,19 +1357,32 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
         }});
       }}
 
-      const resetBtn = `<button type="button" class="legend-reset ${{hasFilter ? 'can-reset' : 'all-active'}}" onclick="resetSelectHotels('${{city}}')">全部显示${{hasFilter ? ' (' + selected.length + '/' + hotels.length + ')' : ''}}</button>`;
-      const legendHTML = resetBtn + hotels.map(h => {{
+      const tripHotelsCount = hotels.filter(h => h.primary_rate != null).length;
+      const resetBtn = `<button type="button" class="legend-reset ${{hasFilter ? 'can-reset' : 'all-active'}}" onclick="resetSelectHotels('${{city}}')">全部显示${{hasFilter ? ' (' + selected.length + '/' + tripHotelsCount + ')' : ''}}</button>`;
+      const sortedLegend = hotels.slice().sort((a, b) => {{
+        const av = a.primary_rate != null ? a.primary_rate : 9e9;
+        const bv = b.primary_rate != null ? b.primary_rate : 9e9;
+        return av - bv;
+      }});
+      const legendHTML = resetBtn + sortedLegend.map(h => {{
+        const rawP = h.primary_rate;
+        const hasTrip = rawP != null;
+        if (!hasTrip) {{
+          return `
+            <span class="legend-chip no-quote" title="海外 Trip.com 暂无实时报价，请点击下方卡片直达国内携程双床房">
+              <span class="swatch-muted"></span>
+              <span>${{esc(h.name)}}</span>
+              <span class="no-trip-cap">Trip.com暂无</span>
+            </span>
+          `;
+        }}
         const isFocused = hasFilter && selected.includes(h.id);
         const isDim = hasFilter && !selected.includes(h.id);
-        const rawP = h.primary_rate != null ? h.primary_rate : h.min_rate;
-        const isTrip = !!h.primary_is_trip;
-        const refCap = isTrip ? '' : `<span class="ref-cap">参考${{esc((h.primary_source || '').replace('.com',''))}}</span>`;
         return `
           <button type="button" class="legend-chip ${{isFocused ? 'focused' : ''}} ${{isDim ? 'dim' : ''}}" onclick="toggleSelectHotel('${{city}}','${{esc(h.id)}}')">
-            <span class="swatch-line ${{isTrip ? '' : 'dashed'}}" style="color:${{esc(h.color)}};"></span>
+            <span class="swatch-line" style="color:${{esc(h.color)}};"></span>
             <span>${{esc(h.name)}}</span>
             <strong class="tabular" style="color:${{esc(h.color)}};">${{fmtCny(transformVal(rawP, h))}}</strong>
-            ${{refCap}}
           </button>
         `;
       }}).join('');
@@ -1362,11 +1394,11 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
               <span class="city-tag" style="background:${{pillColor}};">${{cityTitle}} · ${{hotels.length}} 家</span>
               <span>${{dateSpan}}</span>
             </h2>
-            <span class="chart-meta">${{modeUnitLabel()}} · 点酒店名单独高亮/多选对比 · 实线携程系/虚线参考价</span>
+            <span class="chart-meta">${{modeUnitLabel()}} · 仅海外 Trip.com 实线 · 点酒店名高亮/多选对比</span>
           </div>
           <div class="legend-bar">${{legendHTML}}</div>
           <div class="svg-box" id="svgbox-${{city}}" onmouseleave="hideChartTip('${{city}}')">
-            <svg viewBox="0 0 ${{W}} ${{H}}" role="img" aria-label="${{cityTitle}}酒店价格折线图">
+            <svg viewBox="0 0 ${{W}} ${{H}}" role="img" aria-label="${{cityTitle}}酒店Trip.com价格折线图">
               ${{svgParts.join('')}}
             </svg>
             <div id="tip-${{city}}" class="chart-tooltip"></div>
@@ -1386,22 +1418,21 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
       }}
       const rows = (DATA.hotels || []).filter(h => h.city === city).map(h => {{
         const pt = (h.history || []).find(p => p.snapshot_id === snap.id);
-        const rawP = pt ? (pt.primary_rate != null ? pt.primary_rate : pt.min_rate) : null;
-        const src = pt && !pt.primary_is_trip ? ('参考' + (pt.primary_source || '').replace('.com','')) : '';
-        return {{ h, val: pt ? transformVal(rawP, h) : null, src }};
-      }}).sort((a, b) => (a.val == null ? 9e9 : a.val) - (b.val == null ? 9e9 : b.val));
+        const rawP = pt ? (pt.trip_rate != null ? pt.trip_rate : pt.primary_rate) : null;
+        return {{ h, val: rawP != null ? transformVal(rawP, h) : null }};
+      }}).filter(r => r.val != null).sort((a, b) => a.val - b.val);
 
       const selected = STATE.selectedHotels[city] || [];
       const hasFilter = selected.length > 0;
       const tip = document.getElementById('tip-' + city);
       tip.innerHTML = `
-        <div class="tt-time">${{esc(snap.fetched_at.slice(5, 16))}} · ${{modeUnitLabel()}}</div>
-        ${{rows.map(r => `
+        <div class="tt-time">${{esc(snap.fetched_at.slice(5, 16))}} · Trip.com · ${{modeUnitLabel()}}</div>
+        ${{rows.length ? rows.map(r => `
           <div class="tt-row ${{hasFilter && !selected.includes(r.h.id) ? 'tt-dim' : ''}}">
-            <span class="tt-name"><span class="swatch-line ${{r.h.primary_is_trip ? '' : 'dashed'}}" style="color:${{esc(r.h.color)}};width:12px;"></span>${{esc(r.h.name)}}</span>
-            <span class="tt-val tabular">${{fmtCny(r.val)}}<span class="tt-ota">${{esc(r.src)}}</span></span>
+            <span class="tt-name"><span class="swatch-line" style="color:${{esc(r.h.color)}};width:12px;"></span>${{esc(r.h.name)}}</span>
+            <span class="tt-val tabular">${{fmtCny(r.val)}}</span>
           </div>
-        `).join('')}}
+        `).join('') : '<div class="tt-row"><span class="tt-name">该时刻暂无 Trip.com 报价</span></div>'}}
       `;
       tip.style.display = 'block';
       positionTip(city, evt);
@@ -1445,17 +1476,20 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
     }}
 
     function renderHotelCard(h) {{
-      const rawP = h.primary_rate != null ? h.primary_rate : h.min_rate;
-      const mainVal = transformVal(rawP, h);
-      const altText = STATE.priceMode === 'total3n'
-        ? `税前 ${{fmtCny(rawP)}}/晚`
-        : `3 晚含税约 ${{fmtCny(h.est_3n_total)}}`;
+      const rawP = h.primary_rate;
+      const hasPrice = rawP != null;
+      const mainVal = hasPrice ? transformVal(rawP, h) : null;
+      const altText = !hasPrice
+        ? ''
+        : (STATE.priceMode === 'total3n'
+          ? `税前 ${{fmtCny(rawP)}}/晚`
+          : `3 晚含税约 ${{fmtCny(h.est_3n_total)}}`);
 
       const flags = [];
       if (h.sold_out_badge) {{
         const cls = h.sold_out_status === 'exhausted' ? 'bad' : 'warn';
         flags.push(`<span class="delta-pill ${{cls}}">${{esc(h.sold_out_badge)}}</span>`);
-      }} else {{
+      }} else if (hasPrice) {{
         const d = h.prev_delta != null ? Math.round(h.prev_delta) : 0;
         if (d < 0 && h.is_target_hit) {{
           flags.push(`<span class="delta-pill good">降 ¥${{Math.abs(d)}} · 达标</span>`);
@@ -1468,9 +1502,18 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
         }}
       }}
 
-      if (!h.primary_is_trip && h.primary_source) {{
-        flags.push(`<span class="fallback-note">参考 ${{esc(h.primary_source.replace('.com',''))}}</span>`);
-      }}
+      const priceColInner = hasPrice
+        ? `
+          <div class="price-main tabular" style="color:${{esc(h.color)}};">${{fmtCny(mainVal)}}</div>
+          <div class="price-unit">${{STATE.priceMode === 'total3n' ? 'Trip.com · 预估 3 晚含税' : 'Trip.com · 每晚税前'}}</div>
+          <div class="price-alt tabular">${{altText}}</div>
+          ${{flags.length ? `<div class="price-flags">${{flags.join('')}}</div>` : ''}}
+        `
+        : `
+          <div class="price-main tabular" style="color:#94a3b8;">--</div>
+          <div class="no-trip-badge">Trip.com 暂无报价 · 请点携程直查</div>
+          ${{flags.length ? `<div class="price-flags">${{flags.join('')}}</div>` : ''}}
+        `;
 
       const photoFile = h.photo_file || (h.id + '.jpg');
       const photoSrc = h.photo_data_uri || ('./hotel_photos/' + photoFile);
@@ -1496,10 +1539,7 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
                 <div class="hcard-highlight">${{esc(h.highlight_title || '')}}</div>
               </div>
               <div class="price-col">
-                <div class="price-main tabular" style="color:${{esc(h.color)}};">${{fmtCny(mainVal)}}</div>
-                <div class="price-unit">${{STATE.priceMode === 'total3n' ? '预估 3 晚含税' : '每晚税前'}}</div>
-                <div class="price-alt tabular">${{altText}}</div>
-                ${{flags.length ? `<div class="price-flags">${{flags.join('')}}</div>` : ''}}
+                ${{priceColInner}}
               </div>
             </div>
 

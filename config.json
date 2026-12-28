@@ -1,5 +1,6 @@
 {
   "project_title": "2027 韩国冬日选房 & 携程系追价看板",
+  "strict_trip_only": true,
   "poll_interval_hours": 3,
   "drop_alert_cny": 40,
   "sold_out_swap_threshold": 2,

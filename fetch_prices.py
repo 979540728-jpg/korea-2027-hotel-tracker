@@ -168,6 +168,17 @@ def init_db(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
+def _extract_trip_rate(rates: List[Dict[str, Any]]) -> Optional[float]:
+    """Strictly extract Trip.com (Xotelo code == 'CtripTA' or exact name == 'Trip.com') ONLY."""
+    matches = []
+    for item in rates:
+        code = str(item.get("code") or "").strip().lower()
+        name = str(item.get("name") or "").strip().lower()
+        if code == "ctripta" or name == "trip.com":
+            matches.append(float(item["rate"]))
+    return min(matches) if matches else None
+
+
 def _extract_vendor_rate(rates: List[Dict[str, Any]], keywords: Tuple[str, ...]) -> Optional[float]:
     matches = []
     for item in rates:
@@ -217,7 +228,7 @@ def fetch_hotel_live(session: requests.Session, hotel: Dict[str, Any]) -> Dict[s
                             "error_msg": None,
                             "min_rate": valid_rates[0]["rate"],
                             "min_vendor": valid_rates[0]["name"],
-                            "trip_rate": _extract_vendor_rate(valid_rates, ("ctrip", "trip.com", "trip")),
+                            "trip_rate": _extract_trip_rate(valid_rates),
                             "booking_rate": _extract_vendor_rate(valid_rates, ("booking",)),
                             "agoda_rate": _extract_vendor_rate(valid_rates, ("agoda",)),
                             "expedia_rate": _extract_vendor_rate(valid_rates, ("expedia",)),
@@ -281,9 +292,11 @@ def poll_and_store(
         res = fetch_fn(session, h)
         if res["ok"]:
             success_count += 1
+            tr = res.get("trip_rate")
+            tr_txt = f"Trip.com ¥{int(round(tr))}" if (tr is not None and tr > 0) else "Trip.com 暂无报价"
             log_line(
                 f"  [{idx + 1}/{len(hotels)}] {h['name']} -> HTTP {res['status_code']} | "
-                f"min ¥{int(round(res['min_rate']))} ({res['min_vendor']}, {res['ota_count']} OTAs)"
+                f"{tr_txt} ({res['ota_count']} OTAs live)"
             )
         else:
             log_line(
@@ -342,28 +355,38 @@ def poll_and_store(
                 )
                 continue
 
-            # Streak >= threshold: probe same-city backup_hotels in priority order!
+            # Streak >= threshold (genuine ota_count == 0 sold-out): probe same-city backup_hotels,
+            # prioritizing backups that have a live Trip.com (CtripTA) rate!
             city = h["city"]
             backups_map = cfg.setdefault("backup_hotels", {"busan": [], "seoul": []})
             city_backups = backups_map.setdefault(city, [])
             promoted = None
             promoted_res = None
             promoted_idx = None
+            secondary_live = None
 
             for b_idx, cand in enumerate(city_backups):
                 log_line(f"  [BACKUP PROBE] Testing {city} backup '{cand['name']}' ({cand['hotel_key']})...")
                 c_res = fetch_fn(session, cand)
                 if c_res["ok"]:
-                    promoted = cand
-                    promoted_res = c_res
-                    promoted_idx = b_idx
-                    log_line(
-                        f"  [BACKUP LIVE] '{cand['name']}' available! "
-                        f"min ¥{int(round(c_res['min_rate']))} ({c_res['min_vendor']})"
-                    )
-                    break
+                    c_tr = c_res.get("trip_rate")
+                    if c_tr is not None and c_tr > 0:
+                        promoted = cand
+                        promoted_res = c_res
+                        promoted_idx = b_idx
+                        log_line(
+                            f"  [BACKUP LIVE Trip.com] '{cand['name']}' available! Trip.com ¥{int(round(c_tr))}"
+                        )
+                        break
+                    if secondary_live is None:
+                        secondary_live = (cand, c_res, b_idx)
+                    log_line(f"  [BACKUP NO TRIP.COM] '{cand['name']}' live ({c_res['ota_count']} OTAs) but Trip.com unavailable; checking next...")
                 else:
                     log_line(f"  [BACKUP SKIP] '{cand['name']}' unavailable ({c_res['status_code']}): {c_res['error_msg']}")
+
+            if promoted is None and secondary_live is not None:
+                promoted, promoted_res, promoted_idx = secondary_live
+                log_line(f"  [BACKUP FALLBACK] Using '{promoted['name']}' (no backup had Trip.com live).")
 
             if promoted is not None and promoted_res is not None and promoted_idx is not None:
                 reason = f"连续{swap_threshold}轮无房已自动替换"
@@ -390,7 +413,10 @@ def poll_and_store(
                 )
                 cur.execute("DELETE FROM hotel_state WHERE hotel_id = ?", (hid,))
 
-                new_pr = promoted_res["trip_rate"] if (promoted_res.get("trip_rate") or 0) > 0 else promoted_res["min_rate"]
+                strict_trip_only = bool(cfg.get("strict_trip_only", True))
+                new_pr = promoted_res.get("trip_rate") if strict_trip_only else (
+                    promoted_res["trip_rate"] if (promoted_res.get("trip_rate") or 0) > 0 else promoted_res["min_rate"]
+                )
                 swaps_performed.append(
                     {
                         "swapped_at": fetched_at,
@@ -399,11 +425,12 @@ def poll_and_store(
                         "old_hotel_name": h["name"],
                         "new_hotel_id": promoted["id"],
                         "new_hotel_name": promoted["name"],
-                        "new_primary_rate": float(new_pr) if new_pr is not None else None,
+                        "new_primary_rate": float(new_pr) if (new_pr is not None and new_pr > 0) else None,
                         "reason": reason,
                     }
                 )
-                log_line(f"  [AUTO-SWAP] Retired '{h['name']}' -> Promoted '{promoted['name']}' (¥{int(round(new_pr))}/晚)")
+                pr_log = f"Trip.com ¥{int(round(new_pr))}/晚" if (new_pr is not None and new_pr > 0) else "Trip.com暂无"
+                log_line(f"  [AUTO-SWAP] Retired '{h['name']}' -> Promoted '{promoted['name']}' ({pr_log})")
             else:
                 # No live backup left in this city: keep hotel flagged as exhausted without crashing
                 cur.execute(
@@ -556,6 +583,7 @@ def build_state_payload(cfg: Dict[str, Any], include_secrets: bool = False) -> D
         by_hotel.setdefault(r["hotel_id"], []).append(r)
 
     drop_threshold = float(cfg.get("drop_alert_cny") or 40)
+    strict_trip_only = bool(cfg.get("strict_trip_only", True))
     hotels_out: List[Dict[str, Any]] = []
 
     for h in cfg.get("hotels") or []:
@@ -568,34 +596,50 @@ def build_state_payload(cfg: Dict[str, Any], include_secrets: bool = False) -> D
         history: List[Dict[str, Any]] = []
         valid_primary_seq: List[float] = []
         latest_valid_row: Optional[sqlite3.Row] = None
+        latest_snap_row: Optional[sqlite3.Row] = None
         latest_primary_meta: Dict[str, Any] = {
             "primary_rate": None,
             "primary_source": None,
             "primary_is_trip": False,
-            "primary_label": "暂无报价",
+            "primary_label": "Trip.com 暂无报价",
         }
 
         for r in rows:
             snap = snap_map.get(int(r["snapshot_id"]))
             if not snap:
                 continue
+            if latest_snap_id is not None and int(r["snapshot_id"]) == latest_snap_id:
+                latest_snap_row = r
             mr = float(r["min_rate"]) if r["min_rate"] is not None else None
-            tr = float(r["trip_rate"]) if r["trip_rate"] is not None else None
-            if tr is not None and tr > 0:
-                pr = tr
-                psrc = "Trip.com"
-                is_trip = True
-                plbl = "Trip.com (携程系)"
-            elif mr is not None and mr > 0:
-                pr = mr
-                psrc = r["min_vendor"] or "OTA"
-                is_trip = False
-                plbl = f"缺 Trip.com · 参考 {psrc.replace('.com', '')}"
+            tr = float(r["trip_rate"]) if (r["trip_rate"] is not None and float(r["trip_rate"]) > 0) else None
+
+            if strict_trip_only:
+                if tr is not None:
+                    pr = tr
+                    psrc = "Trip.com"
+                    is_trip = True
+                    plbl = "Trip.com"
+                else:
+                    pr = None
+                    psrc = None
+                    is_trip = False
+                    plbl = "Trip.com 暂无报价"
             else:
-                pr = None
-                psrc = None
-                is_trip = False
-                plbl = "暂无报价"
+                if tr is not None:
+                    pr = tr
+                    psrc = "Trip.com"
+                    is_trip = True
+                    plbl = "Trip.com (携程系)"
+                elif mr is not None and mr > 0:
+                    pr = mr
+                    psrc = r["min_vendor"] or "OTA"
+                    is_trip = False
+                    plbl = f"缺 Trip.com · 参考 {psrc.replace('.com', '')}"
+                else:
+                    pr = None
+                    psrc = None
+                    is_trip = False
+                    plbl = "暂无报价"
 
             if pr is not None:
                 valid_primary_seq.append(pr)
@@ -606,33 +650,63 @@ def build_state_payload(cfg: Dict[str, Any], include_secrets: bool = False) -> D
                     "primary_is_trip": is_trip,
                     "primary_label": plbl,
                 }
-            history.append(
-                {
-                    "snapshot_id": int(r["snapshot_id"]),
-                    "fetched_at": snap["fetched_at"],
-                    "label": snap["label"],
-                    "primary_rate": pr,
-                    "primary_source": psrc,
-                    "primary_is_trip": is_trip,
-                    "primary_label": plbl,
-                    "min_rate": mr,
-                    "min_vendor": r["min_vendor"],
-                    "trip_rate": tr,
-                    "booking_rate": float(r["booking_rate"]) if r["booking_rate"] is not None else None,
-                    "agoda_rate": float(r["agoda_rate"]) if r["agoda_rate"] is not None else None,
-                    "expedia_rate": float(r["expedia_rate"]) if r["expedia_rate"] is not None else None,
-                    "est_tax_inc_night": round(pr * tax_rate) if pr is not None else None,
-                    "est_3n_total": round(pr * tax_rate * nights) if pr is not None else None,
-                }
-            )
+            hist_entry: Dict[str, Any] = {
+                "snapshot_id": int(r["snapshot_id"]),
+                "fetched_at": snap["fetched_at"],
+                "label": snap["label"],
+                "primary_rate": pr,
+                "primary_source": psrc,
+                "primary_is_trip": is_trip,
+                "primary_label": plbl,
+                "trip_rate": tr,
+                "est_tax_inc_night": round(pr * tax_rate) if pr is not None else None,
+                "est_3n_total": round(pr * tax_rate * nights) if pr is not None else None,
+            }
+            if not strict_trip_only:
+                hist_entry.update(
+                    {
+                        "min_rate": mr,
+                        "min_vendor": r["min_vendor"],
+                        "booking_rate": float(r["booking_rate"]) if r["booking_rate"] is not None else None,
+                        "agoda_rate": float(r["agoda_rate"]) if r["agoda_rate"] is not None else None,
+                        "expedia_rate": float(r["expedia_rate"]) if r["expedia_rate"] is not None else None,
+                    }
+                )
+            history.append(hist_entry)
 
-        primary_rate = latest_primary_meta["primary_rate"]
-        min_rate = float(latest_valid_row["min_rate"]) if (latest_valid_row and latest_valid_row["min_rate"] is not None) else None
-        prev_rate = valid_primary_seq[-2] if len(valid_primary_seq) >= 2 else None
+        # In strict_trip_only mode, current primary_rate reflects ONLY the latest snapshot's Trip.com rate!
+        if strict_trip_only and latest_snap_row is not None:
+            latest_tr = float(latest_snap_row["trip_rate"]) if (
+                latest_snap_row["trip_rate"] is not None and float(latest_snap_row["trip_rate"]) > 0
+            ) else None
+            if latest_tr is not None:
+                primary_rate = latest_tr
+                primary_source = "Trip.com"
+                primary_is_trip = True
+                primary_label = "Trip.com"
+                prev_rate = valid_primary_seq[-2] if len(valid_primary_seq) >= 2 else None
+                prior_min = min(valid_primary_seq[:-1]) if len(valid_primary_seq) >= 2 else None
+            else:
+                primary_rate = None
+                primary_source = None
+                primary_is_trip = False
+                primary_label = "Trip.com 暂无报价"
+                prev_rate = valid_primary_seq[-1] if valid_primary_seq else None
+                prior_min = min(valid_primary_seq) if valid_primary_seq else None
+        else:
+            primary_rate = latest_primary_meta["primary_rate"]
+            primary_source = latest_primary_meta["primary_source"]
+            primary_is_trip = latest_primary_meta["primary_is_trip"]
+            primary_label = latest_primary_meta["primary_label"]
+            prev_rate = valid_primary_seq[-2] if len(valid_primary_seq) >= 2 else None
+            prior_min = min(valid_primary_seq[:-1]) if len(valid_primary_seq) >= 2 else None
+
+        min_rate = primary_rate if strict_trip_only else (
+            float(latest_valid_row["min_rate"]) if (latest_valid_row and latest_valid_row["min_rate"] is not None) else None
+        )
         prev_delta = (primary_rate - prev_rate) if (primary_rate is not None and prev_rate is not None) else None
         hist_min = min(valid_primary_seq) if valid_primary_seq else None
         hist_max = max(valid_primary_seq) if valid_primary_seq else None
-        prior_min = min(valid_primary_seq[:-1]) if len(valid_primary_seq) >= 2 else None
         is_new_low = bool(
             primary_rate is not None and prior_min is not None and primary_rate < prior_min
         )
@@ -655,34 +729,29 @@ def build_state_payload(cfg: Dict[str, Any], include_secrets: bool = False) -> D
             so_badge = "❌ 已满房（暂无替补）"
 
         all_rates = []
-        if latest_valid_row and latest_valid_row["raw_rates_json"]:
+        if not strict_trip_only and latest_valid_row and latest_valid_row["raw_rates_json"]:
             try:
                 all_rates = json.loads(latest_valid_row["raw_rates_json"])
             except Exception:
                 all_rates = []
+        elif strict_trip_only and primary_rate is not None:
+            all_rates = [{"code": "CtripTA", "name": "Trip.com", "rate": primary_rate}]
 
         item = dict(h)
         item.update(
             {
                 "primary_rate": primary_rate,
-                "primary_source": latest_primary_meta["primary_source"],
-                "primary_is_trip": latest_primary_meta["primary_is_trip"],
-                "primary_label": latest_primary_meta["primary_label"],
+                "primary_source": primary_source,
+                "primary_is_trip": primary_is_trip,
+                "primary_label": primary_label,
                 "min_rate": min_rate,
-                "min_vendor": latest_valid_row["min_vendor"] if latest_valid_row else None,
-                "trip_rate": float(latest_valid_row["trip_rate"])
-                if (latest_valid_row and latest_valid_row["trip_rate"] is not None)
-                else None,
-                "booking_rate": float(latest_valid_row["booking_rate"])
-                if (latest_valid_row and latest_valid_row["booking_rate"] is not None)
-                else None,
-                "agoda_rate": float(latest_valid_row["agoda_rate"])
-                if (latest_valid_row and latest_valid_row["agoda_rate"] is not None)
-                else None,
-                "expedia_rate": float(latest_valid_row["expedia_rate"])
-                if (latest_valid_row and latest_valid_row["expedia_rate"] is not None)
-                else None,
-                "ota_count": int(latest_valid_row["ota_count"]) if latest_valid_row else 0,
+                "min_vendor": ("Trip.com" if primary_rate is not None else None) if strict_trip_only else (latest_valid_row["min_vendor"] if latest_valid_row else None),
+                "trip_rate": primary_rate if strict_trip_only else (
+                    float(latest_valid_row["trip_rate"])
+                    if (latest_valid_row and latest_valid_row["trip_rate"] is not None)
+                    else None
+                ),
+                "ota_count": (1 if primary_rate is not None else 0) if strict_trip_only else (int(latest_valid_row["ota_count"]) if latest_valid_row else 0),
                 "all_rates": all_rates,
                 "prev_rate": prev_rate,
                 "prev_delta": prev_delta,
@@ -702,12 +771,27 @@ def build_state_payload(cfg: Dict[str, Any], include_secrets: bool = False) -> D
                 "history": history,
             }
         )
+        if not strict_trip_only:
+            item.update(
+                {
+                    "booking_rate": float(latest_valid_row["booking_rate"])
+                    if (latest_valid_row and latest_valid_row["booking_rate"] is not None)
+                    else None,
+                    "agoda_rate": float(latest_valid_row["agoda_rate"])
+                    if (latest_valid_row and latest_valid_row["agoda_rate"] is not None)
+                    else None,
+                    "expedia_rate": float(latest_valid_row["expedia_rate"])
+                    if (latest_valid_row and latest_valid_row["expedia_rate"] is not None)
+                    else None,
+                }
+            )
         hotels_out.append(item)
 
     latest_snap = snapshots[-1] if snapshots else None
     secrets = resolve_runtime_secrets(cfg)
-    trip_live_count = sum(1 for h in hotels_out if h.get("primary_is_trip"))
-    fallback_count = sum(1 for h in hotels_out if (h.get("primary_rate") is not None and not h.get("primary_is_trip")))
+    trip_live_count = sum(1 for h in hotels_out if h.get("primary_is_trip") and h.get("primary_rate") is not None)
+    no_trip_count = len(hotels_out) - trip_live_count
+    fallback_count = 0 if strict_trip_only else sum(1 for h in hotels_out if (h.get("primary_rate") is not None and not h.get("primary_is_trip")))
     backups_cfg = cfg.get("backup_hotels") or {}
     busan_backups = backups_cfg.get("busan") or []
     seoul_backups = backups_cfg.get("seoul") or []
@@ -719,6 +803,7 @@ def build_state_payload(cfg: Dict[str, Any], include_secrets: bool = False) -> D
         "threshold": swap_threshold,
     }
     public_cfg: Dict[str, Any] = {
+        "strict_trip_only": strict_trip_only,
         "poll_interval_hours": cfg.get("poll_interval_hours", 3),
         "drop_alert_cny": cfg.get("drop_alert_cny", 40),
         "sold_out_swap_threshold": swap_threshold,
@@ -731,10 +816,11 @@ def build_state_payload(cfg: Dict[str, Any], include_secrets: bool = False) -> D
         "serverchan_sendkey": secrets["serverchan_sendkey"] if include_secrets else "",
     }
     return {
-        "project_title": cfg.get("project_title") or "2027 韩国冬日酒店 3h 携程系价格折线追踪",
+        "project_title": cfg.get("project_title") or "2027 韩国冬日选房 & 携程系追价看板",
         "generated_at": now_shanghai().strftime("%Y-%m-%d %H:%M:%S"),
         "snapshot_count": len(snapshots),
         "trip_live_count": trip_live_count,
+        "no_trip_count": no_trip_count,
         "fallback_count": fallback_count,
         "latest_snapshot": latest_snap,
         "latest_swaps": latest_swaps,
@@ -943,15 +1029,9 @@ def _draw_city_panel(
     draw.text((pill_x1 + 14 * S, (y_top + 21) * S), title_text, font=f_title, fill=(15, 34, 58))
     draw.text((50 * S, (y_top + 56) * S), sub_text, font=f_sub, fill=(96, 117, 140))
 
-    # Right summary pill (cheapest Trip.com or primary in this city)
+    # Right summary pill (cheapest Trip.com in this city)
     trip_vals = [h["primary_rate"] for h in hotels if h.get("primary_is_trip") and h.get("primary_rate") is not None]
-    all_vals = [h["primary_rate"] for h in hotels if h.get("primary_rate") is not None]
-    if trip_vals:
-        low_txt = f"Trip.com 最低 ¥{int(round(min(trip_vals)))}/晚"
-    elif all_vals:
-        low_txt = f"参考最低 ¥{int(round(min(all_vals)))}/晚"
-    else:
-        low_txt = ""
+    low_txt = f"Trip.com 最低 ¥{int(round(min(trip_vals)))}/晚" if trip_vals else "Trip.com 暂无报价"
     if low_txt:
         lw, _ = _text_wh(draw, low_txt, f_badge)
         rx1 = 1068 * S
@@ -982,13 +1062,12 @@ def _draw_city_panel(
         width=max(1, S),
     )
 
-    # Y-axis range across all primary history + targets
+    # Y-axis range across all Trip.com history + targets (only for hotels with plotted Trip.com points)
     all_y_vals: List[float] = []
     for h in hotels:
-        for pt in h.get("history") or []:
-            if pt.get("primary_rate") is not None:
-                all_y_vals.append(float(pt["primary_rate"]))
-        if h.get("target_price_cny"):
+        h_pts = [float(pt["primary_rate"]) for pt in (h.get("history") or []) if pt.get("primary_rate") is not None]
+        all_y_vals.extend(h_pts)
+        if h_pts and h.get("target_price_cny"):
             all_y_vals.append(float(h["target_price_cny"]))
 
     raw_min = min(all_y_vals) if all_y_vals else 500.0
@@ -1008,11 +1087,12 @@ def _draw_city_panel(
         tw, th = _text_wh(draw, ylbl, f_axis)
         draw.text((px0 - 12 * S - tw, yy - th // 2 - S), ylbl, font=f_axis, fill=(100, 116, 139))
 
-    # Dashed target lines (group overlapping target values; draw pills AFTER traces so text is never crossed!)
+    # Dashed target lines (only for hotels with plotted Trip.com points)
     tgt_groups: List[Dict[str, Any]] = []
     for h in hotels:
         tv = h.get("target_price_cny")
-        if not tv:
+        has_trip_pts = any(pt.get("primary_rate") is not None for pt in (h.get("history") or []))
+        if not tv or not has_trip_pts:
             continue
         yy = y_of(float(tv))
         found = None
@@ -1066,13 +1146,12 @@ def _draw_city_panel(
         )
         draw.text((bx0 + 12 * S, by0 + 4 * S), btxt, font=f_tgt, fill=(29, 78, 216))
 
-    # Plot series: SOLID line for Trip.com (携程系), DASHED polyline for fallback reference OTA
+    # Plot series: PURE SOLID Trip.com curves only (skip hotels without Trip.com points)
     last_anchors: Dict[str, Tuple[int, int]] = {}
     day1_occupied_y: List[int] = []
 
     for h in hotels:
         rgb = _hex_to_rgb(h["color"])
-        is_trip_series = bool(h.get("primary_is_trip"))
         pts: List[Tuple[int, int, float]] = []
         for pt in h.get("history") or []:
             pr = pt.get("primary_rate")
@@ -1098,36 +1177,22 @@ def _draw_city_panel(
                 _draw_dashed_hline(draw, px0 + 14 * S, dot_x - 8 * S, py, soft_line, width=max(1, int(2 * S)), dash=4 * S, gap=4 * S)
             halo_col = _blend(rgb, (255, 255, 255), 0.22)
             draw.ellipse([dot_x - 12 * S, py - 12 * S, dot_x + 12 * S, py + 12 * S], fill=halo_col)
-            fill_core = rgb if is_trip_series else (255, 255, 255)
-            out_core = (255, 255, 255) if is_trip_series else rgb
-            draw.ellipse([dot_x - 7 * S, py - 7 * S, dot_x + 7 * S, py + 7 * S], fill=fill_core, outline=out_core, width=int(2.4 * S))
+            draw.ellipse([dot_x - 7 * S, py - 7 * S, dot_x + 7 * S, py + 7 * S], fill=rgb, outline=(255, 255, 255), width=int(2.4 * S))
             last_anchors[h["id"]] = (dot_x, py)
         else:
             coords = [(p[0], p[1]) for p in pts]
-            if is_trip_series:
-                draw.line(coords, fill=rgb, width=max(2, int(3.2 * S)), joint="curve")
-            else:
-                _draw_dashed_polyline(draw, coords, color=rgb, width=max(2, int(3.0 * S)), dash=12 * S, gap=7 * S)
+            draw.line(coords, fill=rgb, width=max(2, int(3.2 * S)), joint="curve")
             show_all = len(coords) <= 24
             for i, (cx, cy) in enumerate(coords):
                 is_last = i == len(coords) - 1
                 if show_all or is_last:
                     r = (6.5 if is_last else 3.8) * S
-                    if is_trip_series:
-                        draw.ellipse(
-                            [cx - r, cy - r, cx + r, cy + r],
-                            fill=rgb,
-                            outline=(255, 255, 255),
-                            width=int((2.2 if is_last else 1.4) * S),
-                        )
-                    else:
-                        # Hollow colored ring for fallback series to further distinguish from solid Trip.com dots
-                        draw.ellipse(
-                            [cx - r, cy - r, cx + r, cy + r],
-                            fill=(255, 255, 255),
-                            outline=rgb,
-                            width=int((2.5 if is_last else 1.8) * S),
-                        )
+                    draw.ellipse(
+                        [cx - r, cy - r, cx + r, cy + r],
+                        fill=rgb,
+                        outline=(255, 255, 255),
+                        width=int((2.2 if is_last else 1.4) * S),
+                    )
             last_anchors[h["id"]] = coords[-1]
 
     # Draw target label pills ON TOP of horizontal traces (skip noisy target pills when >5 hotels)
@@ -1167,15 +1232,15 @@ def _draw_city_panel(
 
     draw.text(
         (48 * S, (y_top + panel_h - 32) * S),
-        "单位: CNY 税前均价/晚 · 实线 = 携程系 Trip.com · 虚线 = 暂缺 Trip.com 参考平台底价",
+        "单位: CNY 税前均价/晚 · 仅追踪海外 Trip.com 实时报价（绝不混其他平台）· 点击看板直达国内携程双床房",
         font=f_csub,
         fill=(100, 118, 140),
     )
 
-    # Right-side stacked summary cards (auto-scales cleanly for 4 or 8 hotels)
+    # Right-side stacked summary cards (Trip.com live sorted DESC, then Trip.com暂无 cleanly at bottom)
     sorted_hotels = sorted(
         hotels,
-        key=lambda x: -(x["primary_rate"] if x.get("primary_rate") is not None else -1),
+        key=lambda x: (0 if x.get("primary_rate") is not None else 1, -(x["primary_rate"] if x.get("primary_rate") is not None else -1)),
     )
     lane_x0 = 794 * S
     lane_x1 = 1068 * S
@@ -1187,20 +1252,21 @@ def _draw_city_panel(
 
     for idx, h in enumerate(sorted_hotels):
         rgb = _hex_to_rgb(h["color"])
-        is_trip_h = bool(h.get("primary_is_trip"))
+        has_price = h.get("primary_rate") is not None
+        bar_rgb = rgb if has_price else (148, 163, 184)
         cy0 = lane_y_start + idx * (card_h + card_gap)
         cy1 = cy0 + card_h
         cy_mid = (cy0 + cy1) // 2
 
-        if h["id"] in last_anchors:
+        if has_price and h["id"] in last_anchors:
             ax, ay = last_anchors[h["id"]]
             mid_x = px1 + (8 + (idx % 6) * 3) * S
             leader_col = _blend(rgb, (255, 255, 255), 0.50)
             draw.line([(ax + 8 * S, ay), (mid_x, ay), (mid_x, cy_mid), (lane_x0 - 2 * S, cy_mid)], fill=leader_col, width=max(1, int(1.4 * S)))
             draw.ellipse([lane_x0 - 5 * S, cy_mid - 3 * S, lane_x0 + 1 * S, cy_mid + 3 * S], fill=rgb)
 
-        card_bg = (248, 250, 253) if is_trip_h else (255, 252, 245)
-        card_outline = (203, 213, 225) if is_trip_h else (243, 224, 186)
+        card_bg = (248, 250, 253) if has_price else (245, 247, 250)
+        card_outline = (203, 213, 225)
         draw.rounded_rectangle(
             [lane_x0, cy0, lane_x1, cy1],
             radius=10 * S,
@@ -1208,16 +1274,14 @@ def _draw_city_panel(
             outline=card_outline,
             width=max(1, S),
         )
-        if is_trip_h:
-            draw.rounded_rectangle([lane_x0, cy0, lane_x0 + 6 * S, cy1], radius=4 * S, fill=rgb)
-        else:
-            yy_b = cy0 + 5 * S
-            while yy_b < cy1 - 5 * S:
-                draw.rounded_rectangle([lane_x0, yy_b, lane_x0 + 6 * S, min(cy1 - 5 * S, yy_b + 10 * S)], radius=2 * S, fill=rgb)
-                yy_b += 15 * S
+        draw.rounded_rectangle([lane_x0, cy0, lane_x0 + 6 * S, cy1], radius=4 * S, fill=bar_rgb)
 
         delta = h.get("prev_delta")
-        if delta is None:
+        if not has_price:
+            d_txt = "暂无"
+            d_bg = (226, 232, 240)
+            d_fg = (100, 116, 139)
+        elif delta is None:
             d_txt = "新入"
             d_bg = (232, 239, 246)
             d_fg = (71, 85, 105)
@@ -1241,35 +1305,33 @@ def _draw_city_panel(
         pr = h.get("primary_rate")
         price_str = f"¥{int(round(pr)):,}" if pr is not None else "--"
         tot3 = h.get("est_3n_total")
-        vend = (h.get("primary_source") or "--").replace(".com", "")
-        if len(vend) > 10:
-            vend = vend[:9] + "."
-        src_tag = "Trip" if is_trip_h else f"参考{vend}"
-        sub_col = (51, 65, 85) if is_trip_h else (146, 64, 14)
+        sub_col = (51, 65, 85) if has_price else (100, 116, 139)
 
         if compact:
-            # Compact 64px 2-row card for 8 hotels/city
-            draw.text((lane_x0 + 13 * S, cy0 + 7 * S), h["name"], font=f_cname, fill=(15, 34, 58))
+            draw.text((lane_x0 + 13 * S, cy0 + 7 * S), h["name"], font=f_cname, fill=(15, 34, 58) if has_price else (100, 116, 139))
             dp_y0 = cy0 + 7 * S
             draw.rounded_rectangle([dp_x0, dp_y0, dp_x1, dp_y0 + dth + 6 * S], radius=7 * S, fill=d_bg)
             draw.text((dp_x0 + 6 * S, dp_y0 + 2 * S), d_txt, font=f_cpill, fill=d_fg)
 
-            draw.text((lane_x0 + 13 * S, cy0 + 29 * S), price_str, font=f_cprice, fill=rgb)
-            pw_txt, _ = _text_wh(draw, price_str, f_cprice)
-            draw.text((lane_x0 + 16 * S + pw_txt, cy0 + 36 * S), "/晚", font=f_csub, fill=(100, 116, 139))
-            r_sub = f"3晚¥{tot3:,}·{src_tag}" if tot3 is not None else src_tag
-            rsw, _ = _text_wh(draw, r_sub, f_csub)
-            draw.text((lane_x1 - 8 * S - rsw, cy0 + 36 * S), r_sub, font=f_csub, fill=sub_col)
+            if has_price:
+                draw.text((lane_x0 + 13 * S, cy0 + 29 * S), price_str, font=f_cprice, fill=rgb)
+                pw_txt, _ = _text_wh(draw, price_str, f_cprice)
+                draw.text((lane_x0 + 16 * S + pw_txt, cy0 + 36 * S), "/晚", font=f_csub, fill=(100, 116, 139))
+                r_sub = f"3晚含税¥{tot3:,}·Trip.com" if tot3 is not None else "Trip.com"
+                rsw, _ = _text_wh(draw, r_sub, f_csub)
+                draw.text((lane_x1 - 8 * S - rsw, cy0 + 36 * S), r_sub, font=f_csub, fill=sub_col)
+            else:
+                draw.text((lane_x0 + 13 * S, cy0 + 34 * S), "Trip.com 暂无报价 · 请点携程直查", font=f_csub, fill=(100, 116, 139))
         else:
-            draw.text((lane_x0 + 15 * S, cy0 + 10 * S), h["name"], font=f_cname, fill=(15, 34, 58))
+            draw.text((lane_x0 + 15 * S, cy0 + 10 * S), h["name"], font=f_cname, fill=(15, 34, 58) if has_price else (100, 116, 139))
             dp_y0 = cy0 + 10 * S
             draw.rounded_rectangle([dp_x0, dp_y0, dp_x1, dp_y0 + dth + 8 * S], radius=8 * S, fill=d_bg)
             draw.text((dp_x0 + 7 * S, dp_y0 + 3 * S), d_txt, font=f_cpill, fill=d_fg)
 
-            draw.text((lane_x0 + 15 * S, cy0 + 35 * S), price_str, font=f_cprice, fill=rgb)
-            pw_txt, _ = _text_wh(draw, price_str, f_cprice)
-            draw.text((lane_x0 + 19 * S + pw_txt, cy0 + 46 * S), "/晚税前", font=f_csub, fill=(100, 116, 139))
-
+            draw.text((lane_x0 + 15 * S, cy0 + 35 * S), price_str, font=f_cprice, fill=rgb if has_price else (148, 163, 184))
+            if has_price:
+                pw_txt, _ = _text_wh(draw, price_str, f_cprice)
+                draw.text((lane_x0 + 19 * S + pw_txt, cy0 + 46 * S), "/晚税前", font=f_csub, fill=(100, 116, 139))
             tgt_val = h.get("target_price_cny") or 0
             tgt_txt = f"达标≤¥{int(tgt_val)}" if h.get("is_target_hit") else f"目标 ¥{int(tgt_val)}"
             tgt_col = (5, 150, 105) if h.get("is_target_hit") else (100, 116, 139)
@@ -1278,9 +1340,9 @@ def _draw_city_panel(
 
             tax_n = h.get("est_tax_inc_night")
             sub_line = (
-                f"含税¥{tax_n:,} · 3晚¥{tot3:,} · {src_tag}"
+                f"含税¥{tax_n:,} · 3晚¥{tot3:,} · Trip.com"
                 if (tax_n is not None and tot3 is not None)
-                else "暂无实时报价"
+                else "Trip.com 暂无报价 · 请点携程直查"
             )
             draw.text((lane_x0 + 15 * S, cy0 + 71 * S), sub_line, font=f_csub, fill=sub_col)
 
@@ -1321,11 +1383,11 @@ def render_chart_png(payload: Dict[str, Any], out_path: Path) -> None:
     f_stat_b = _load_font(14 * S, bold=True)
     f_stat_s = _load_font(12 * S, bold=False)
 
-    draw.text((56 * S, 40 * S), f"2027 KOREA WINTER · {len(hotels)} HOTELS · 3H CTRIP / TRIP.COM TRACKER", font=f_kicker, fill=(125, 211, 252))
-    draw.text((56 * S, 62 * S), f"2027 韩国冬日 {len(hotels)} 家酒店 3h 携程系价格折线追踪", font=f_h1, fill=(255, 255, 255))
+    draw.text((56 * S, 40 * S), f"2027 KOREA WINTER · {len(hotels)} HOTELS · STRICT TRIP.COM ONLY", font=f_kicker, fill=(125, 211, 252))
+    draw.text((56 * S, 62 * S), f"2027 韩国冬日 {len(hotels)} 家酒店 3h Trip.com 折线追踪", font=f_h1, fill=(255, 255, 255))
     draw.text(
         (56 * S, 107 * S),
-        "实线 = 携程系 Trip.com 实时税前均价/晚 · 虚线 = 暂缺 Trip.com 参考底价（浅横虚线 = 目标价）",
+        "仅追踪海外 Trip.com 实时税前均价（绝不混其他平台）· 点击直达国内携程双床房",
         font=f_hsub,
         fill=(186, 208, 232),
     )
@@ -1340,17 +1402,16 @@ def render_chart_png(payload: Dict[str, Any], out_path: Path) -> None:
     )
     latest = payload.get("latest_snapshot") or {}
     upd_txt = (latest.get("fetched_at") or payload.get("generated_at") or "--")[:16]
-    sc = latest.get("success_count", 0)
-    tc = latest.get("total_count", len(hotels))
+    tc = len(hotels)
     snaps_cnt = payload.get("snapshot_count", 0)
     trip_cnt = payload.get("trip_live_count", 0)
-    fb_cnt = payload.get("fallback_count", 0)
+    no_trip_cnt = max(0, tc - trip_cnt)
 
     draw.text((796 * S, 52 * S), f"更新: {upd_txt}", font=f_stat_b, fill=(241, 245, 249))
     draw.text((796 * S, 78 * S), f"北京时间 · 第 {snaps_cnt} 次巡检 (每3h)", font=f_stat_s, fill=(156, 186, 219))
-    ok_col = (52, 211, 153) if (tc > 0 and sc == tc) else (251, 191, 36)
+    ok_col = (52, 211, 153) if trip_cnt > 0 else (251, 191, 36)
     draw.ellipse([796 * S, 106 * S, 806 * S, 116 * S], fill=ok_col)
-    draw.text((814 * S, 102 * S), f"Trip.com {trip_cnt}/{tc} · {fb_cnt} 家参考底价", font=f_stat_b, fill=ok_col)
+    draw.text((814 * S, 102 * S), f"Trip.com 有价 {trip_cnt}/{tc} · {no_trip_cnt} 家暂无", font=f_stat_b, fill=ok_col)
 
     _draw_city_panel(
         draw=draw,
@@ -1388,7 +1449,7 @@ def render_chart_png(payload: Dict[str, Any], out_path: Path) -> None:
     f_fr = _load_font(11 * S, bold=False)
     draw.text(
         (48 * S, (y_foot + 11) * S),
-        "说明：主线追踪携程系 Trip.com 实时税前均价（2成人1间最低基础房）；暂缺 Trip.com 的酒店以虚线标注参考平台底价；点看板一键跳国内携程查双床。",
+        "说明：仅追踪海外 Trip.com 实时税前均价（绝不混其他平台，暂无报价酒店标示「暂无」）；点看板卡片一键直达国内携程双床房。",
         font=f_fb,
         fill=(30, 58, 95),
     )
@@ -1465,8 +1526,11 @@ def _draw_mobile_city_chart(
     uw, _ = _text_wh(draw, unit_txt, f_unit)
     draw.text((866 * S - uw, cy0 + 17 * S), unit_txt, font=f_unit, fill=(203, 213, 225))
 
-    # 2x4 Legend grid (2 columns, up to 4 rows for 8 hotels)
-    sorted_leg = sorted(hotels, key=lambda x: -(x["primary_rate"] if x.get("primary_rate") is not None else -1))
+    # 2x4 Legend grid (Trip.com live solid lines first, then Trip.com暂无 cleanly muted)
+    sorted_leg = sorted(
+        hotels,
+        key=lambda x: (0 if x.get("primary_rate") is not None else 1, -(x["primary_rate"] if x.get("primary_rate") is not None else -1)),
+    )
     n_rows = max(2, math.ceil(len(sorted_leg) / 2))
     row_step = 27 if n_rows >= 4 else 30
     leg_y0 = y_top + 58
@@ -1476,25 +1540,21 @@ def _draw_mobile_city_chart(
         lx = (32 if col == 0 else 458) * S
         ly = (leg_y0 + row * row_step) * S
         rgb = _hex_to_rgb(h["color"])
-        is_trip = bool(h.get("primary_is_trip"))
+        pr = h.get("primary_rate")
+        has_price = pr is not None
         sw_y = ly + 9 * S
-        if is_trip:
+        if has_price:
             draw.line([(lx, sw_y), (lx + 22 * S, sw_y)], fill=rgb, width=max(2, int(3.4 * S)))
         else:
-            _draw_dashed_hline(draw, lx, lx + 22 * S, sw_y, rgb, width=max(2, int(3.4 * S)), dash=6 * S, gap=4 * S)
+            draw.ellipse([lx + 7 * S, sw_y - 4 * S, lx + 15 * S, sw_y + 4 * S], fill=(148, 163, 184))
         name_x = lx + 28 * S
-        draw.text((name_x, ly), h["name"], font=f_leg, fill=(15, 34, 58))
+        draw.text((name_x, ly), h["name"], font=f_leg, fill=(15, 34, 58) if has_price else (100, 116, 139))
         nw, _ = _text_wh(draw, h["name"], f_leg)
-        pr = h.get("primary_rate")
-        p_txt = f"¥{int(round(pr)):,}" if pr is not None else "--"
-        draw.text((name_x + nw + 7 * S, ly), p_txt, font=f_leg, fill=rgb)
-        if not is_trip and h.get("primary_source"):
-            pw_t, _ = _text_wh(draw, p_txt, f_leg)
-            vend_s = h["primary_source"].replace(".com", "")
-            if len(vend_s) > 9:
-                vend_s = vend_s[:8] + "."
-            ref_t = f"参考{vend_s}"
-            draw.text((name_x + nw + 12 * S + pw_t, ly + 2 * S), ref_t, font=f_leg_ref, fill=(180, 83, 9))
+        if has_price:
+            p_txt = f"¥{int(round(pr)):,}"
+            draw.text((name_x + nw + 7 * S, ly), p_txt, font=f_leg, fill=rgb)
+        else:
+            draw.text((name_x + nw + 7 * S, ly + 2 * S), "Trip.com暂无", font=f_leg_ref, fill=(148, 163, 184))
 
     # Plot rectangle (keep latest up to 24 snapshots so curves stay clean)
     recent_snaps = snapshots[-24:]
@@ -1516,10 +1576,13 @@ def _draw_mobile_city_chart(
 
     all_y_vals: List[float] = []
     for h in hotels:
-        for pt in h.get("history") or []:
-            if pt["snapshot_id"] in snap_idx_map and pt.get("primary_rate") is not None:
-                all_y_vals.append(float(pt["primary_rate"]))
-        if h.get("target_price_cny"):
+        h_pts = [
+            float(pt["primary_rate"])
+            for pt in (h.get("history") or [])
+            if pt["snapshot_id"] in snap_idx_map and pt.get("primary_rate") is not None
+        ]
+        all_y_vals.extend(h_pts)
+        if h_pts and h.get("target_price_cny"):
             all_y_vals.append(float(h["target_price_cny"]))
 
     raw_min = min(all_y_vals) if all_y_vals else 500.0
@@ -1548,19 +1611,19 @@ def _draw_mobile_city_chart(
         tw, th = _text_wh(draw, ylbl, f_axis)
         draw.text((px0 - 10 * S - tw, yy - th // 2 - S), ylbl, font=f_axis, fill=(100, 116, 139))
 
-    # Very subtle target horizontal reference lines
+    # Very subtle target horizontal reference lines (only for hotels with plotted Trip.com points)
     for h in hotels:
         tv = h.get("target_price_cny")
-        if tv:
+        has_pts = any(pt["snapshot_id"] in snap_idx_map and pt.get("primary_rate") is not None for pt in (h.get("history") or []))
+        if tv and has_pts:
             yy = y_of(float(tv))
             soft_col = _blend(_hex_to_rgb(h["color"]), (255, 255, 255), 0.22)
             _draw_dashed_hline(draw, px0 + 4 * S, px1 - 4 * S, yy, soft_col, width=max(1, S), dash=5 * S, gap=6 * S)
 
-    # Plot curves + collect right-edge price endpoints
+    # Plot PURE SOLID Trip.com curves + collect right-edge price endpoints
     endpoints: List[Dict[str, Any]] = []
     for h in hotels:
         rgb = _hex_to_rgb(h["color"])
-        is_trip = bool(h.get("primary_is_trip"))
         pts: List[Tuple[int, int, float]] = []
         for pt in h.get("history") or []:
             pr = pt.get("primary_rate")
@@ -1573,10 +1636,7 @@ def _draw_mobile_city_chart(
 
         coords = [(p[0], p[1]) for p in pts]
         if len(coords) >= 2:
-            if is_trip:
-                draw.line(coords, fill=rgb, width=max(2, int(3.4 * S)), joint="curve")
-            else:
-                _draw_dashed_polyline(draw, coords, color=rgb, width=max(2, int(3.2 * S)), dash=12 * S, gap=7 * S)
+            draw.line(coords, fill=rgb, width=max(2, int(3.5 * S)), joint="curve")
         else:
             cx_dot, cy_dot = coords[0]
             halo_col = _blend(rgb, (255, 255, 255), 0.22)
@@ -1587,13 +1647,10 @@ def _draw_mobile_city_chart(
             is_last = i == len(coords) - 1
             if show_all or is_last:
                 r = (6.2 if is_last else 3.6) * S
-                if is_trip:
-                    draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=rgb, outline=(255, 255, 255), width=int((2.2 if is_last else 1.4) * S))
-                else:
-                    draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(255, 255, 255), outline=rgb, width=int((2.6 if is_last else 1.8) * S))
+                draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=rgb, outline=(255, 255, 255), width=int((2.2 if is_last else 1.4) * S))
 
         last_x, last_y, last_val = pts[-1]
-        endpoints.append({"x": last_x, "y": last_y, "val": last_val, "rgb": rgb, "is_trip": is_trip})
+        endpoints.append({"x": last_x, "y": last_y, "val": last_val, "rgb": rgb})
 
     # De-overlapped right-edge endpoint price pills (generous min_gap=30*S guarantees 0 overlap across 8 lines!)
     _deoverlap_positions(endpoints, min_gap=30 * S, y_lo=py0 + 12 * S, y_hi=py1 - 12 * S)
@@ -1645,7 +1702,7 @@ def render_wechat_chart_png(payload: Dict[str, Any], out_path: Path) -> None:
     latest = payload.get("latest_snapshot") or {}
     upd = (latest.get("fetched_at") or payload.get("generated_at") or "--")[5:16]
     f_foot = _load_font(12 * S, bold=False)
-    foot_txt = f"实线 = 携程系 Trip.com · 虚线 = 参考平台底价 · 浅横虚线 = 目标价 · 更新 {upd}"
+    foot_txt = f"仅追踪海外 Trip.com 实时税前均价（绝不混其他平台）· 浅横虚线 = 目标价 · 更新 {upd}"
     fw, _ = _text_wh(draw, foot_txt, f_foot)
     draw.text(((W - fw) // 2, 1393 * S), foot_txt, font=f_foot, fill=(71, 85, 105))
 
@@ -1676,15 +1733,15 @@ def build_wechat_title(payload: Dict[str, Any], is_test: bool = False) -> str:
         sw = latest_swaps[0]
         title = f"{prefix}🔄 满房自动替换: {sw['old_hotel_name']}→{sw['new_hotel_name']}"
     elif drops:
-        title = f"{prefix}携程系降价提醒: {' / '.join(drops[:2])}"
+        title = f"{prefix}Trip.com降价提醒: {' / '.join(drops[:2])}"
     elif hits:
-        title = f"{prefix}携程系达标提醒: {' / '.join(hits[:2])}"
+        title = f"{prefix}Trip.com达标提醒: {' / '.join(hits[:2])}"
     else:
         b_min = min((h["primary_rate"] for h in hotels if h["city"] == "busan" and h.get("primary_rate")), default=None)
         s_min = min((h["primary_rate"] for h in hotels if h["city"] == "seoul" and h.get("primary_rate")), default=None)
         b_s = f"釜山¥{int(round(b_min))}" if b_min else "釜山待更新"
         s_s = f"首尔¥{int(round(s_min))}" if s_min else "首尔待更新"
-        title = f"{prefix}韩国酒店3h携程系行情 · {b_s} / {s_s}"
+        title = f"{prefix}韩国酒店3h Trip.com行情 · {b_s} / {s_s}"
     return title[:92]
 
 
@@ -1699,13 +1756,13 @@ def _render_wechat_city_block(
     hotels: List[Dict[str, Any]],
     with_top_sep: bool = False,
 ) -> str:
-    """Bold colored city banner + crisp 1.5px #CBD5E1 separated white hotel cards (<15.5k chars worst-case for 16 hotels)."""
+    """Bold colored city banner + crisp 1.5px #CBD5E1 separated white hotel cards (strict Trip.com prices + domestic Ctrip links)."""
     cards_html = []
     for h in sorted(hotels, key=lambda x: x["primary_rate"] if x.get("primary_rate") is not None else 9e9):
         pr = h.get("primary_rate")
-        is_trip = bool(h.get("primary_is_trip"))
-        vend = (h.get("primary_source") or "--").replace(".com", "")
+        has_price = pr is not None
         color = h["color"]
+        top_bar_col = color if has_price else "#94A3B8"
         tagline = h.get("wechat_tagline") or h.get("highlight_title") or ""
         tot3 = h.get("est_3n_total")
 
@@ -1716,13 +1773,13 @@ def _render_wechat_city_block(
             so_bg = "#fee2e2" if h.get("sold_out_status") == "exhausted" else "#fef3c7"
             so_fg = "#991b1b" if h.get("sold_out_status") == "exhausted" else "#92400e"
             d_badge = f'<b style="background:{so_bg};color:{so_fg};padding:1px 4px;border-radius:4px">{html_lib.escape(so_badge)}</b> '
-        elif d_int < 0 and h.get("is_target_hit"):
+        elif has_price and d_int < 0 and h.get("is_target_hit"):
             d_badge = f'<b style="background:#dcfce7;color:#047857;padding:1px 4px;border-radius:4px">↓¥{abs(d_int)}达标</b> '
-        elif d_int < 0:
+        elif has_price and d_int < 0:
             d_badge = f'<b style="background:#dcfce7;color:#047857;padding:1px 4px;border-radius:4px">↓¥{abs(d_int)}</b> '
-        elif d_int > 0:
+        elif has_price and d_int > 0:
             d_badge = f'<b style="background:#fee2e2;color:#b91c1c;padding:1px 4px;border-radius:4px">↑¥{d_int}</b> '
-        elif h.get("is_target_hit"):
+        elif has_price and h.get("is_target_hit"):
             d_badge = '<b style="background:#dcfce7;color:#047857;padding:1px 4px;border-radius:4px">达标</b> '
         else:
             d_badge = ""
@@ -1733,18 +1790,21 @@ def _render_wechat_city_block(
         else:
             priv_html = f' <small style="background:#ecfdf5;color:#065f46;padding:1px 4px;border-radius:4px"><b>{html_lib.escape(priv_short)}</b></small>'
 
-        ref_txt = "" if is_trip else f"·参考{html_lib.escape(vend)}"
         urls = h.get("twin_booking_urls") or {}
         ctrip_m = urls.get("ctrip_mobile") or urls.get("ctrip_pc") or "#"
-        tot3_txt = f"3晚含税约¥{tot3:,}{ref_txt}" if tot3 else ref_txt.lstrip("·")
-        pr_s = f"{int(round(pr)):,}" if pr is not None else "--"
+        if has_price:
+            price_html = f'{d_badge}<b style="font-size:14.5px;color:{color}">¥{int(round(pr)):,}</b><small style="color:#64748b">/晚</small>'
+            left_foot = f"3晚含税约¥{tot3:,}" if tot3 else "Trip.com 实时税前"
+        else:
+            price_html = f'{d_badge}<b style="color:#64748b;background:#f1f5f9;padding:1px 5px;border-radius:4px">Trip.com暂无</b>'
+            left_foot = "Trip.com 暂无报价 · 请点携程直查"
 
         cards_html.append(
-            f'<div style="background:#fff;border:1.5px solid #CBD5E1;border-top:3px solid {color};border-radius:9px;padding:7px 9px;margin-bottom:8px">'
+            f'<div style="background:#fff;border:1.5px solid #CBD5E1;border-top:3px solid {top_bar_col};border-radius:9px;padding:7px 9px;margin-bottom:8px">'
             f'<div><b style="font-size:13px">{html_lib.escape(h["name"])}</b>{priv_html}'
-            f'<span style="float:right">{d_badge}<b style="font-size:14.5px;color:{color}">¥{pr_s}</b><small style="color:#64748b">/晚</small></span></div>'
+            f'<span style="float:right">{price_html}</span></div>'
             f'<div style="clear:both;color:#334860;margin:3px 0">{html_lib.escape(tagline)}</div>'
-            f'<div style="color:#64748b;overflow:hidden">{tot3_txt}'
+            f'<div style="color:#64748b;overflow:hidden">{left_foot}'
             f'<a href="{html_lib.escape(ctrip_m)}" style="float:right;color:#0e7490;text-decoration:none"><b>去携程查双床 ↗</b></a></div></div>'
         )
 
@@ -1763,16 +1823,17 @@ def build_wechat_html_fragment(
     chart_image_url: str = "",
 ) -> str:
     """
-    PushPlus HTML card with REAL dual 8-line chart image hosted via mainland-China no-VPN CDN
-    (cdn.jsdmirror.com) + boldly separated 16-hotel cards (< 18,500 chars guaranteed).
-    Zero <svg>, zero <style>, zero <script>, zero Base64.
+    PushPlus HTML card with REAL dual 8-line Trip.com-only chart image hosted via mainland-China no-VPN CDN
+    (cdn.jsdmirror.com) + boldly separated 16-hotel domestic-Ctrip cards (< 18,500 chars guaranteed).
+    Zero <svg>, zero <style>, zero <script>, zero Base64, zero fallback OTA names.
     """
     latest = payload.get("latest_snapshot") or {}
     upd_short = (latest.get("fetched_at") or payload.get("generated_at") or "--")[5:16]
     hotels = payload.get("hotels") or []
-    tc = latest.get("total_count") or len(hotels)
+    tc = len(hotels)
     snaps_cnt = payload.get("snapshot_count", 0)
     trip_cnt = payload.get("trip_live_count", 0)
+    no_trip_cnt = max(0, tc - trip_cnt)
 
     clean_dash = (dashboard_url or (payload.get("config") or {}).get("dashboard_url") or "").strip()
     if clean_dash and not clean_dash.endswith("/"):
@@ -1784,7 +1845,7 @@ def build_wechat_html_fragment(
     if clean_chart_img.lower().startswith("https://"):
         chart_block = (
             '<div style="margin-bottom:10px">'
-            f'<img src="{html_lib.escape(clean_chart_img)}" alt="釜山与首尔16家酒店价格折线图" '
+            f'<img src="{html_lib.escape(clean_chart_img)}" alt="釜山与首尔16家酒店Trip.com价格折线图" '
             'style="width:100%;display:block;border-radius:12px;border:1.5px solid #CBD5E1" />'
             '</div>'
         )
@@ -1835,9 +1896,9 @@ def build_wechat_html_fragment(
     fragment = (
         '<div style="font-family:-apple-system,Microsoft YaHei,sans-serif;font-size:11px;line-height:1.4;background:#E6EBF1;padding:10px;color:#0f2035;max-width:600px;margin:0 auto">'
         '<div style="background:#0f223a;color:#fff;border-radius:12px;padding:11px 13px;margin-bottom:10px">'
-        f'<div style="color:#7dd3fc;font-weight:bold">2027 韩国冬日酒店 · {len(hotels)}家每3h携程系追踪</div>'
+        f'<div style="color:#7dd3fc;font-weight:bold">2027 韩国冬日酒店 · 仅海外 Trip.com 实时追踪</div>'
         '<div style="font-size:15.5px;font-weight:bold;margin:2px 0">釜山 3 晚 × 首尔 3 晚折线走势</div>'
-        f'<div style="color:#bfd4ea">更新 {upd_short} · 第 {snaps_cnt} 次 · 携程系 {trip_cnt}/{tc}</div>'
+        f'<div style="color:#bfd4ea">更新 {upd_short} · 第 {snaps_cnt} 次 · Trip.com有价 {trip_cnt}/{tc}（{no_trip_cnt}家暂无）</div>'
         '</div>'
         f'{swap_box}'
         f'{alert_box}'
@@ -1845,7 +1906,7 @@ def build_wechat_html_fragment(
         f'{_render_wechat_city_block("釜山 · 海云台", "1/24–01/27·3晚", "#0F4C6B", busan, with_top_sep=False)}'
         f'{_render_wechat_city_block("首尔 · 精选", "1/27–01/30·3晚", "#312E81", seoul, with_top_sep=True)}'
         '<div style="color:#64748b;padding:3px 2px">'
-        '主线追踪携程系Trip.com税前均价（虚线参考其他平台底价），双床与会员价以国内携程页为准'
+        '仅追踪海外Trip.com实时税前均价（绝不混其他平台）· 点击直达国内携程双床房'
         f'{dash_footer_link}。</div></div>'
     )
     return fragment
@@ -1935,14 +1996,14 @@ def build_serverchan_markdown(payload: Dict[str, Any], dashboard_url: str = "") 
             pr = f"¥{int(round(h['primary_rate']))}" if h.get("primary_rate") is not None else "--"
             ti = f"¥{h['est_tax_inc_night']}" if h.get("est_tax_inc_night") is not None else "--"
             t3 = f"¥{h['est_3n_total']:,}" if h.get("est_3n_total") is not None else "--"
-            vd = "Trip.com" if h.get("primary_is_trip") else f"缺Trip·参考{(h.get('primary_source') or '--').replace('.com', '')}"
+            vd = "Trip.com" if h.get("primary_rate") is not None else "Trip.com暂无"
             d = h.get("prev_delta")
-            ds = "首日" if d is None else (f"降¥{abs(int(round(d)))}" if round(d) < 0 else (f"涨¥{int(round(d))}" if round(d) > 0 else "持平"))
-            url = (h.get("twin_booking_urls") or {}).get("ctrip_mobile") or (h.get("twin_booking_urls") or {}).get("trip") or ""
+            ds = "--" if h.get("primary_rate") is None else ("新入" if d is None else (f"降¥{abs(int(round(d)))}" if round(d) < 0 else (f"涨¥{int(round(d))}" if round(d) > 0 else "持平")))
+            url = (h.get("twin_booking_urls") or {}).get("ctrip_mobile") or (h.get("twin_booking_urls") or {}).get("ctrip_pc") or ""
             link = f"[国内携程]({url})" if url else "-"
             lines.append(f"| {h['name']} | {pr} | {ti} | {t3} | {vd} | {ds} | {link} |")
     lines.append("")
-    lines.append("> 注：主线追踪携程系 Trip.com 实时税前均价；暂缺 Trip.com 的酒店标注参考平台底价；点「国内携程」核会员价与 Twin 双床房。")
+    lines.append("> 注：仅追踪海外 Trip.com 实时税前均价（绝不混其他平台）· 点「国内携程」直达双床房筛选页。")
     return "\n".join(lines)
 
 
