@@ -30,14 +30,14 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
   <title>{title}</title>
   <style>
     :root {{
-      --bg: #f2f5f9;
-      --surface: #ffffff;
-      --surface-soft: #f7f9fc;
+      --bg: #E6EBF1;
+      --surface: #FFFFFF;
+      --surface-soft: #F5F8FC;
       --ink: #0f2035;
       --ink-2: #334860;
       --muted: #64788f;
-      --border: #dfe7f0;
-      --border-strong: #c6d4e4;
+      --border: #CBD5E1;
+      --border-strong: #94A3B8;
       --primary: #0e7490;
       --primary-deep: #0b586e;
       --good: #059669;
@@ -49,8 +49,9 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
       --navy: #0f223a;
       --radius-xl: 22px;
       --radius-lg: 18px;
-      --shadow-sm: 0 2px 10px rgba(15, 32, 53, 0.045);
-      --shadow-md: 0 10px 28px rgba(15, 32, 53, 0.08);
+      --shadow-sm: 0 4px 14px rgba(15, 23, 42, 0.06);
+      --shadow-card: 0 8px 24px rgba(15, 23, 42, 0.09);
+      --shadow-md: 0 12px 30px rgba(15, 23, 42, 0.12);
     }}
     * {{ box-sizing: border-box; }}
     html {{ -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }}
@@ -271,15 +272,15 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
     /* Clean Chart Cards */
     .card {{
       background: var(--surface);
-      border: 1px solid var(--border);
+      border: 1.5px solid #CBD5E1;
       border-radius: var(--radius-xl);
-      box-shadow: var(--shadow-sm);
+      box-shadow: var(--shadow-card);
     }}
     .charts-stack {{
       display: grid;
       grid-template-columns: 1fr;
-      gap: 14px;
-      margin-bottom: 22px;
+      gap: 22px;
+      margin-bottom: 28px;
     }}
     .chart-card {{
       padding: 16px 16px 14px;
@@ -317,8 +318,9 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
     .legend-bar {{
       display: flex;
       flex-wrap: wrap;
-      gap: 6px;
-      margin-bottom: 10px;
+      align-items: center;
+      gap: 7px;
+      margin-bottom: 12px;
     }}
     .legend-chip {{
       display: inline-flex;
@@ -326,17 +328,42 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
       gap: 6px;
       padding: 5px 10px;
       border-radius: 10px;
-      border: 1px solid var(--border);
+      border: 1px solid #CBD5E1;
       background: var(--surface-soft);
       font-size: 12px;
       font-weight: 600;
       color: var(--ink);
       cursor: pointer;
       font-family: inherit;
-      transition: opacity 0.14s ease, border-color 0.14s ease;
+      transition: opacity 0.14s ease, border-color 0.14s ease, background 0.14s ease;
     }}
-    .legend-chip.dim {{ opacity: 0.35; }}
-    .legend-chip.focused {{ background: #ffffff; border-color: var(--ink); }}
+    .legend-chip:hover {{ border-color: #94A3B8; background: #FFFFFF; }}
+    .legend-chip.dim {{ opacity: 0.34; }}
+    .legend-chip.focused {{ background: #FFFFFF; border-color: var(--ink); box-shadow: 0 2px 8px rgba(15, 23, 42, 0.10); }}
+    .legend-reset {{
+      display: inline-flex;
+      align-items: center;
+      padding: 5px 11px;
+      border-radius: 10px;
+      border: 1px solid #CBD5E1;
+      background: #FFFFFF;
+      color: var(--ink-2);
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      font-family: inherit;
+      transition: all 0.14s ease;
+    }}
+    .legend-reset.all-active {{
+      background: var(--navy);
+      border-color: var(--navy);
+      color: #FFFFFF;
+    }}
+    .legend-reset.can-reset {{
+      background: #EEF2FF;
+      border-color: #818CF8;
+      color: #312E81;
+    }}
     .swatch {{
       width: 10px;
       height: 10px;
@@ -373,21 +400,21 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
       position: absolute;
       pointer-events: none;
       z-index: 20;
-      background: rgba(15, 34, 58, 0.95);
+      background: rgba(15, 34, 58, 0.96);
       color: #f8fbff;
       border-radius: 12px;
-      padding: 9px 12px;
-      font-size: 12px;
-      min-width: 205px;
-      max-width: 265px;
-      box-shadow: 0 10px 26px rgba(10, 22, 40, 0.24);
+      padding: 8px 11px;
+      font-size: 11.5px;
+      min-width: 210px;
+      max-width: 275px;
+      box-shadow: 0 10px 26px rgba(10, 22, 40, 0.28);
       display: none;
     }}
     .tt-time {{
       font-size: 11px;
       color: #93c5fd;
       font-weight: 700;
-      margin-bottom: 5px;
+      margin-bottom: 4px;
       padding-bottom: 4px;
       border-bottom: 1px solid rgba(255, 255, 255, 0.12);
     }}
@@ -396,8 +423,9 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      padding: 2.5px 0;
+      padding: 1.5px 0;
     }}
+    .tt-row.tt-dim {{ opacity: 0.42; }}
     .tt-name {{
       display: inline-flex;
       align-items: center;
@@ -407,39 +435,79 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
     .tt-val {{ font-weight: 700; white-space: nowrap; }}
     .tt-ota {{ font-size: 10.5px; color: #94a3b8; margin-left: 4px; font-weight: 400; }}
 
-    /* Minimalist Editorial Hotel Cards */
-    .section-head {{
+    /* Bold City Section Banners & High-Contrast Card Separation */
+    .city-divider-rule {{
+      border: 0;
+      border-top: 2px dashed #CBD5E1;
+      margin: 48px 0 -20px;
+    }}
+    .city-banner {{
+      margin-top: 52px;
+      margin-bottom: 24px;
+      padding: 16px 22px;
+      border-radius: 14px;
       display: flex;
-      align-items: baseline;
+      flex-wrap: wrap;
+      align-items: center;
       justify-content: space-between;
       gap: 10px;
-      margin: 22px 2px 10px;
+      color: #FFFFFF;
+      box-shadow: 0 10px 24px rgba(15, 23, 42, 0.14);
     }}
-    .section-head h2 {{
+    .city-banner.first-city {{
+      margin-top: 24px;
+    }}
+    .city-banner.busan {{
+      background: linear-gradient(135deg, #0F4C6B 0%, #155E75 100%);
+    }}
+    .city-banner.seoul {{
+      background: linear-gradient(135deg, #312E81 0%, #4338CA 100%);
+    }}
+    .city-banner h2 {{
       margin: 0;
-      font-size: 17.5px;
-      font-weight: 700;
+      font-size: 18px;
+      font-weight: 800;
+      color: #FFFFFF;
+      letter-spacing: 0.01em;
     }}
-    .section-head span {{
+    .city-banner-date {{
+      background: rgba(255, 255, 255, 0.16);
+      border: 1px solid rgba(255, 255, 255, 0.30);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      color: #FFFFFF;
       font-size: 12.5px;
-      color: var(--muted);
+      font-weight: 700;
+      padding: 5px 13px;
+      border-radius: 999px;
+      white-space: nowrap;
     }}
     .cards-grid {{
       display: grid;
       grid-template-columns: 1fr;
-      gap: 14px;
+      gap: 28px 26px;
     }}
     @media (min-width: 780px) {{
       .cards-grid {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }}
     }}
     .hcard {{
-      background: var(--surface);
-      border: 1px solid var(--border);
+      background: #FFFFFF;
+      border: 1.5px solid #CBD5E1;
       border-radius: var(--radius-lg);
-      box-shadow: var(--shadow-sm);
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.09);
       overflow: hidden;
       display: flex;
       flex-direction: column;
+      transition: transform 0.18s ease, box-shadow 0.18s ease;
+    }}
+    .hcard:hover {{
+      transform: translateY(-2px);
+      box-shadow: 0 14px 30px rgba(15, 23, 42, 0.13);
+    }}
+    .hcard-accent {{
+      height: 4px;
+      width: 100%;
+      flex-shrink: 0;
     }}
     .hcard-photo-wrap {{
       position: relative;
@@ -447,7 +515,7 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
       aspect-ratio: 16 / 10;
       background: #e6eef6;
       overflow: hidden;
-      border-bottom: 3px solid var(--primary);
+      border-bottom: 1px solid #E2E8F0;
     }}
     .hcard-photo {{
       width: 100%;
@@ -721,7 +789,7 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
           </div>
           <h1>2027 韩国冬日选房 &amp; 携程系追价看板</h1>
           <p class="hero-sub">
-            8 家精选酒店亮点与双床取舍一目了然，折线图每 3 小时自动追踪携程系价格走势。
+            <span id="hero-hotel-count">16</span> 家精选酒店亮点与双床取舍一目了然，折线图每 3 小时自动追踪携程系价格走势。
             <a id="link-png" href="./latest_chart.png" target="_blank" style="display:none;">查看高清长图 ↗</a>
           </p>
         </div>
@@ -812,7 +880,7 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
   <div id="targets-modal" class="modal-backdrop" onclick="backdropClose(event, 'targets-modal')">
     <div class="modal">
       <div class="modal-head">
-        <h3>调整 8 家目标价（税前 CNY/晚）</h3>
+        <h3>调整候选目标价（税前 CNY/晚）</h3>
         <button type="button" class="close-x" onclick="closeModal('targets-modal')">×</button>
       </div>
       <div id="targets-form" class="target-grid"></div>
@@ -831,7 +899,7 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
     const STATE = {{
       priceMode: 'pretax', // 'pretax' | 'total3n'
       cityTab: 'all',      // 'all' | 'busan' | 'seoul'
-      focusedHotel: {{ busan: null, seoul: null }}
+      selectedHotels: {{ busan: [], seoul: [] }}
     }};
 
     function esc(s) {{
@@ -905,8 +973,22 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
       renderAll();
     }}
 
-    function toggleFocusHotel(city, hotelId) {{
-      STATE.focusedHotel[city] = STATE.focusedHotel[city] === hotelId ? null : hotelId;
+    function toggleSelectHotel(city, hotelId) {{
+      const arr = STATE.selectedHotels[city] || [];
+      const idx = arr.indexOf(hotelId);
+      if (idx >= 0) arr.splice(idx, 1);
+      else arr.push(hotelId);
+      const cityCount = (DATA.hotels || []).filter(h => h.city === city).length;
+      if (cityCount > 0 && arr.length >= cityCount) {{
+        STATE.selectedHotels[city] = [];
+      }} else {{
+        STATE.selectedHotels[city] = arr;
+      }}
+      renderCharts();
+    }}
+
+    function resetSelectHotels(city) {{
+      STATE.selectedHotels[city] = [];
       renderCharts();
     }}
 
@@ -1059,6 +1141,8 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
       const latest = DATA.latest_snapshot || {{}};
       document.getElementById('stat-updated').textContent = latest.fetched_at ? latest.fetched_at.slice(5, 16) : '--';
       document.getElementById('stat-snaps').textContent = (DATA.snapshot_count || 0) + ' 次';
+      const hcEl = document.getElementById('hero-hotel-count');
+      if (hcEl) hcEl.textContent = String((DATA.hotels || []).length || 16);
 
       const swaps = DATA.recent_swaps || [];
       const swapStrip = document.getElementById('swap-strip');
@@ -1134,14 +1218,16 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
     function buildCityChartHTML(city, cityTitle, dateSpan, pillColor) {{
       const hotels = (DATA.hotels || []).filter(h => h.city === city);
       const snaps = DATA.snapshots || [];
-      const focusId = STATE.focusedHotel[city];
-      const W = 820, H = 310;
-      const padL = 70, padR = 24, padT = 20, padB = 38;
+      const selected = STATE.selectedHotels[city] || [];
+      const hasFilter = selected.length > 0;
+      const W = 860, H = 360;
+      const padL = 72, padR = 26, padT = 22, padB = 40;
       const plotW = W - padL - padR;
       const plotH = H - padT - padB;
 
       const vals = [];
       hotels.forEach(h => {{
+        if (hasFilter && !selected.includes(h.id)) return;
         (h.history || []).forEach(pt => {{
           const rawP = pt.primary_rate != null ? pt.primary_rate : pt.min_rate;
           const tv = transformVal(rawP, h);
@@ -1149,10 +1235,19 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
         }});
         if (h.target_price_cny > 0) vals.push(transformVal(h.target_price_cny, h));
       }});
+      if (!vals.length) {{
+        hotels.forEach(h => {{
+          (h.history || []).forEach(pt => {{
+            const rawP = pt.primary_rate != null ? pt.primary_rate : pt.min_rate;
+            const tv = transformVal(rawP, h);
+            if (tv != null) vals.push(tv);
+          }});
+        }});
+      }}
       const rawMin = vals.length ? Math.min.apply(null, vals) : 500;
-      const rawMax = vals.length ? Math.max.apply(null, vals) : 1400;
-      const padSpan = Math.max(40, (rawMax - rawMin) * 0.14);
-      const yAxis = niceTicks(Math.max(0, rawMin - padSpan), rawMax + padSpan, 5);
+      const rawMax = vals.length ? Math.max.apply(null, vals) : 1600;
+      const padSpan = Math.max(40, (rawMax - rawMin) * 0.13);
+      const yAxis = niceTicks(Math.max(0, rawMin - padSpan), rawMax + padSpan, 6);
       const yRange = Math.max(1, yAxis.max - yAxis.min);
       const yOf = v => padT + plotH - ((v - yAxis.min) / yRange) * plotH;
 
@@ -1162,24 +1257,33 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
       const svgParts = [];
       yAxis.ticks.forEach(t => {{
         const y = yOf(t);
-        svgParts.push(`<line x1="${{padL}}" y1="${{y.toFixed(1)}}" x2="${{W - padR}}" y2="${{y.toFixed(1)}}" stroke="#e8eff6" stroke-width="1" />`);
+        svgParts.push(`<line x1="${{padL}}" y1="${{y.toFixed(1)}}" x2="${{W - padR}}" y2="${{y.toFixed(1)}}" stroke="#e4ecf4" stroke-width="1" />`);
         svgParts.push(`<text x="${{padL - 10}}" y="${{(y + 4).toFixed(1)}}" text-anchor="end" fill="#64748b" font-size="11.5" font-weight="600">${{fmtCny(t)}}</text>`);
       }});
 
-      // Subtle dashed target reference lines
+      // Subtle dashed target reference lines (crisper when specific hotels are selected)
       hotels.forEach(h => {{
         if (!h.target_price_cny) return;
-        if (focusId && focusId !== h.id) return;
+        if (hasFilter && !selected.includes(h.id)) return;
         const y = yOf(transformVal(h.target_price_cny, h));
-        svgParts.push(`<line x1="${{padL}}" y1="${{y.toFixed(1)}}" x2="${{W - padR}}" y2="${{y.toFixed(1)}}" stroke="${{h.color}}" stroke-opacity="0.28" stroke-width="1.2" stroke-dasharray="4 5" />`);
+        if (y < padT || y > H - padB) return;
+        const op = hasFilter ? '0.46' : '0.20';
+        svgParts.push(`<line x1="${{padL}}" y1="${{y.toFixed(1)}}" x2="${{W - padR}}" y2="${{y.toFixed(1)}}" stroke="${{h.color}}" stroke-opacity="${{op}}" stroke-width="1.2" stroke-dasharray="4 5" />`);
       }});
 
       const snapIndexMap = {{}};
       snaps.forEach((s, i) => {{ snapIndexMap[s.id] = i; }});
 
-      hotels.forEach(h => {{
-        const isDim = focusId && focusId !== h.id;
-        const opacity = isDim ? 0.15 : 1;
+      // Draw dimmed curves first, then highlighted curves on top!
+      const ordered = hotels.slice().sort((a, b) => {{
+        const aSel = !hasFilter || selected.includes(a.id) ? 1 : 0;
+        const bSel = !hasFilter || selected.includes(b.id) ? 1 : 0;
+        return aSel - bSel;
+      }});
+
+      ordered.forEach(h => {{
+        const isSel = !hasFilter || selected.includes(h.id);
+        const opacity = isSel ? 1 : 0.13;
         const isTrip = !!h.primary_is_trip;
         const pts = (h.history || [])
           .filter(pt => (pt.primary_rate != null || pt.min_rate != null) && snapIndexMap[pt.snapshot_id] != null)
@@ -1191,20 +1295,21 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
 
         if (pts.length === 1) {{
           const p = pts[0];
-          svgParts.push(`<circle cx="${{p.x.toFixed(1)}}" cy="${{p.y.toFixed(1)}}" r="9.5" fill="${{h.color}}" fill-opacity="0.18" opacity="${{opacity}}" />`);
-          svgParts.push(`<circle cx="${{p.x.toFixed(1)}}" cy="${{p.y.toFixed(1)}}" r="5.6" fill="${{isTrip ? h.color : '#ffffff'}}" stroke="${{isTrip ? '#ffffff' : h.color}}" stroke-width="2.4" opacity="${{opacity}}" />`);
+          svgParts.push(`<circle cx="${{p.x.toFixed(1)}}" cy="${{p.y.toFixed(1)}}" r="9" fill="${{h.color}}" fill-opacity="0.18" opacity="${{opacity}}" />`);
+          svgParts.push(`<circle cx="${{p.x.toFixed(1)}}" cy="${{p.y.toFixed(1)}}" r="5.4" fill="${{isTrip ? h.color : '#ffffff'}}" stroke="${{isTrip ? '#ffffff' : h.color}}" stroke-width="2.3" opacity="${{opacity}}" />`);
         }} else if (pts.length >= 2) {{
           const d = pts.map((p, i) => (i === 0 ? 'M' : 'L') + p.x.toFixed(1) + ',' + p.y.toFixed(1)).join(' ');
           const dashAttr = isTrip ? '' : ' stroke-dasharray="6 4"';
-          svgParts.push(`<path d="${{d}}" fill="none" stroke="${{h.color}}" stroke-width="${{focusId === h.id ? 3.4 : 2.6}}"${{dashAttr}} stroke-linecap="round" stroke-linejoin="round" opacity="${{opacity}}" />`);
+          const sw = (hasFilter && isSel) ? 3.4 : (isSel ? 2.5 : 1.8);
+          svgParts.push(`<path d="${{d}}" fill="none" stroke="${{h.color}}" stroke-width="${{sw}}"${{dashAttr}} stroke-linecap="round" stroke-linejoin="round" opacity="${{opacity}}" />`);
           const showAllDots = pts.length <= 28;
           pts.forEach((p, idx) => {{
             if (showAllDots || idx === pts.length - 1) {{
               const isLast = idx === pts.length - 1;
               if (isTrip) {{
-                svgParts.push(`<circle cx="${{p.x.toFixed(1)}}" cy="${{p.y.toFixed(1)}}" r="${{isLast ? 5 : 3.2}}" fill="${{h.color}}" stroke="#ffffff" stroke-width="${{isLast ? 2 : 1.3}}" opacity="${{opacity}}" />`);
+                svgParts.push(`<circle cx="${{p.x.toFixed(1)}}" cy="${{p.y.toFixed(1)}}" r="${{isLast ? 4.8 : 3.0}}" fill="${{h.color}}" stroke="#ffffff" stroke-width="${{isLast ? 2 : 1.2}}" opacity="${{opacity}}" />`);
               }} else {{
-                svgParts.push(`<circle cx="${{p.x.toFixed(1)}}" cy="${{p.y.toFixed(1)}}" r="${{isLast ? 5 : 3.2}}" fill="#ffffff" stroke="${{h.color}}" stroke-width="${{isLast ? 2.3 : 1.7}}" opacity="${{opacity}}" />`);
+                svgParts.push(`<circle cx="${{p.x.toFixed(1)}}" cy="${{p.y.toFixed(1)}}" r="${{isLast ? 4.8 : 3.0}}" fill="#ffffff" stroke="${{h.color}}" stroke-width="${{isLast ? 2.2 : 1.6}}" opacity="${{opacity}}" />`);
               }}
             }}
           }});
@@ -1233,14 +1338,15 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
         }});
       }}
 
-      const legendHTML = hotels.map(h => {{
-        const isFocused = focusId === h.id;
-        const isDim = focusId && focusId !== h.id;
+      const resetBtn = `<button type="button" class="legend-reset ${{hasFilter ? 'can-reset' : 'all-active'}}" onclick="resetSelectHotels('${{city}}')">全部显示${{hasFilter ? ' (' + selected.length + '/' + hotels.length + ')' : ''}}</button>`;
+      const legendHTML = resetBtn + hotels.map(h => {{
+        const isFocused = hasFilter && selected.includes(h.id);
+        const isDim = hasFilter && !selected.includes(h.id);
         const rawP = h.primary_rate != null ? h.primary_rate : h.min_rate;
         const isTrip = !!h.primary_is_trip;
         const refCap = isTrip ? '' : `<span class="ref-cap">参考${{esc((h.primary_source || '').replace('.com',''))}}</span>`;
         return `
-          <button type="button" class="legend-chip ${{isFocused ? 'focused' : ''}} ${{isDim ? 'dim' : ''}}" onclick="toggleFocusHotel('${{city}}','${{esc(h.id)}}')">
+          <button type="button" class="legend-chip ${{isFocused ? 'focused' : ''}} ${{isDim ? 'dim' : ''}}" onclick="toggleSelectHotel('${{city}}','${{esc(h.id)}}')">
             <span class="swatch-line ${{isTrip ? '' : 'dashed'}}" style="color:${{esc(h.color)}};"></span>
             <span>${{esc(h.name)}}</span>
             <strong class="tabular" style="color:${{esc(h.color)}};">${{fmtCny(transformVal(rawP, h))}}</strong>
@@ -1253,10 +1359,10 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
         <article class="card chart-card">
           <div class="chart-head">
             <h2 class="chart-title">
-              <span class="city-tag" style="background:${{pillColor}};">${{cityTitle}}</span>
+              <span class="city-tag" style="background:${{pillColor}};">${{cityTitle}} · ${{hotels.length}} 家</span>
               <span>${{dateSpan}}</span>
             </h2>
-            <span class="chart-meta">${{modeUnitLabel()}} · 实线携程系 / 虚线参考价</span>
+            <span class="chart-meta">${{modeUnitLabel()}} · 点酒店名单独高亮/多选对比 · 实线携程系/虚线参考价</span>
           </div>
           <div class="legend-bar">${{legendHTML}}</div>
           <div class="svg-box" id="svgbox-${{city}}" onmouseleave="hideChartTip('${{city}}')">
@@ -1285,11 +1391,13 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
         return {{ h, val: pt ? transformVal(rawP, h) : null, src }};
       }}).sort((a, b) => (a.val == null ? 9e9 : a.val) - (b.val == null ? 9e9 : b.val));
 
+      const selected = STATE.selectedHotels[city] || [];
+      const hasFilter = selected.length > 0;
       const tip = document.getElementById('tip-' + city);
       tip.innerHTML = `
         <div class="tt-time">${{esc(snap.fetched_at.slice(5, 16))}} · ${{modeUnitLabel()}}</div>
         ${{rows.map(r => `
-          <div class="tt-row">
+          <div class="tt-row ${{hasFilter && !selected.includes(r.h.id) ? 'tt-dim' : ''}}">
             <span class="tt-name"><span class="swatch-line ${{r.h.primary_is_trip ? '' : 'dashed'}}" style="color:${{esc(r.h.color)}};width:12px;"></span>${{esc(r.h.name)}}</span>
             <span class="tt-val tabular">${{fmtCny(r.val)}}<span class="tt-ota">${{esc(r.src)}}</span></span>
           </div>
@@ -1373,7 +1481,8 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
 
       return `
         <article class="hcard">
-          <div class="hcard-photo-wrap" style="border-bottom-color:${{esc(h.color)}};">
+          <div class="hcard-accent" style="background:${{esc(h.color)}};"></div>
+          <div class="hcard-photo-wrap">
             <img class="hcard-photo" src="${{esc(photoSrc)}}" alt="${{esc(h.name)}} 实拍双床房" loading="lazy" onerror="this.parentElement.style.display='none'" />
             <div class="hcard-photo-scrim"></div>
             <span class="hcard-photo-cap">${{esc(photoCap)}}</span>
@@ -1414,22 +1523,27 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
       const container = document.getElementById('hotels-container');
       const hotels = DATA.hotels || [];
       let html = '';
-      if (STATE.cityTab === 'all' || STATE.cityTab === 'busan') {{
+      const showBusan = STATE.cityTab === 'all' || STATE.cityTab === 'busan';
+      const showSeoul = STATE.cityTab === 'all' || STATE.cityTab === 'seoul';
+      if (showBusan) {{
         const list = hotels.filter(h => h.city === 'busan');
         html += `
-          <div class="section-head">
-            <h2>釜山 · 海云台 4 家备选</h2>
-            <span>2027/01/24 – 01/27 · 3 晚</span>
+          <div class="city-banner busan first-city">
+            <h2>釜山 · 海云台（${{list.length}} 家候选）</h2>
+            <span class="city-banner-date">2027/01/24 – 01/27 · 3 晚</span>
           </div>
           <div class="cards-grid">${{list.map(renderHotelCard).join('')}}</div>
         `;
       }}
-      if (STATE.cityTab === 'all' || STATE.cityTab === 'seoul') {{
+      if (showSeoul) {{
         const list = hotels.filter(h => h.city === 'seoul');
+        const sepRule = showBusan ? '<hr class="city-divider-rule" />' : '';
+        const firstCls = showBusan ? '' : ' first-city';
         html += `
-          <div class="section-head">
-            <h2>首尔 · 精选 4 家备选</h2>
-            <span>2027/01/27 – 01/30 · 3 晚</span>
+          ${{sepRule}}
+          <div class="city-banner seoul${{firstCls}}">
+            <h2>首尔 · 精选（${{list.length}} 家候选）</h2>
+            <span class="city-banner-date">2027/01/27 – 01/30 · 3 晚</span>
           </div>
           <div class="cards-grid">${{list.map(renderHotelCard).join('')}}</div>
         `;

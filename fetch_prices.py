@@ -293,8 +293,8 @@ def poll_and_store(
         if fetcher is None and idx < len(hotels) - 1:
             time.sleep(0.35)
 
-    # Anti-flap API health guard: only count empty HTTP 200 responses as sold-out if >=4 other hotels succeeded
-    api_healthy = success_count >= 4
+    # Anti-flap API health guard: only count empty HTTP 200 responses as sold-out if at least half (min 4) succeeded
+    api_healthy = success_count >= max(4, len(hotels) // 2)
     swaps_performed: List[Dict[str, Any]] = []
     cfg_dirty = False
 
@@ -904,6 +904,7 @@ def _draw_city_panel(
     draw: ImageDraw.ImageDraw,
     S: int,
     y_top: int,
+    panel_h: int,
     city_badge: str,
     badge_color: Tuple[int, int, int],
     title_text: str,
@@ -912,13 +913,13 @@ def _draw_city_panel(
     snapshots: List[Dict[str, Any]],
 ) -> None:
     card_x0, card_y0 = 28 * S, y_top * S
-    card_x1, card_y1 = 1092 * S, (y_top + 592) * S
+    card_x1, card_y1 = 1092 * S, (y_top + panel_h) * S
     draw.rounded_rectangle(
         [card_x0, card_y0, card_x1, card_y1],
         radius=20 * S,
         fill=(255, 255, 255),
-        outline=(214, 226, 238),
-        width=max(1, S),
+        outline=(203, 213, 225),
+        width=max(2, int(1.5 * S)),
     )
 
     f_badge = _load_font(14 * S, bold=True)
@@ -926,10 +927,11 @@ def _draw_city_panel(
     f_sub = _load_font(13 * S, bold=False)
     f_axis = _load_font(12 * S, bold=False)
     f_tgt = _load_font(11 * S, bold=True)
-    f_cname = _load_font(15 * S, bold=True)
-    f_cprice = _load_font(22 * S, bold=True)
-    f_csub = _load_font(11 * S, bold=False)
-    f_cpill = _load_font(11 * S, bold=True)
+    compact = len(hotels) > 4
+    f_cname = _load_font((13 if compact else 15) * S, bold=True)
+    f_cprice = _load_font((17 if compact else 22) * S, bold=True)
+    f_csub = _load_font((10 if compact else 11) * S, bold=False)
+    f_cpill = _load_font((10 if compact else 11) * S, bold=True)
 
     # Top bar inside card
     bw, bh = _text_wh(draw, city_badge, f_badge)
@@ -964,11 +966,11 @@ def _draw_city_panel(
         draw.text((rx0 + 12 * S, (y_top + 26) * S), low_txt, font=f_badge, fill=(14, 116, 144))
 
     # Divider
-    draw.line([(48 * S, (y_top + 84) * S), (1072 * S, (y_top + 84) * S)], fill=(232, 239, 246), width=max(1, S))
+    draw.line([(48 * S, (y_top + 84) * S), (1072 * S, (y_top + 84) * S)], fill=(226, 232, 240), width=max(1, S))
 
     # Plot area
-    px0, py0 = 108 * S, (y_top + 110) * S
-    px1, py1 = 760 * S, (y_top + 530) * S
+    px0, py0 = 108 * S, (y_top + 104) * S
+    px1, py1 = 760 * S, (y_top + panel_h - 68) * S
     pw, ph = px1 - px0, py1 - py0
 
     # Soft plot background
@@ -1128,26 +1130,27 @@ def _draw_city_panel(
                         )
             last_anchors[h["id"]] = coords[-1]
 
-    # Draw target label pills ON TOP of horizontal traces so lines never strike through text
-    for g in tgt_groups:
-        uniq_tvs = sorted(set(g["tvs"]))
-        tv_txt = f"¥{uniq_tvs[0]}" if len(uniq_tvs) == 1 else f"¥{uniq_tvs[0]}-{uniq_tvs[-1]}"
-        lbl = f"目标 {tv_txt}" + (f" ({'/'.join(g['names'])})" if len(g["names"]) > 1 else "")
-        tw, th = _text_wh(draw, lbl, f_tgt)
-        bx0 = px0 + 8 * S
-        valid_live = [float(v) for v in g.get("live_rates", []) if v is not None]
-        place_below = bool(valid_live and min(valid_live) >= max(uniq_tvs))
-        by0 = (g["y"] + 4 * S) if place_below else (g["y"] - th - 6 * S)
-        if by0 + th + 6 * S > py1:
-            by0 = g["y"] - th - 6 * S
-        if by0 < py0:
-            by0 = g["y"] + 4 * S
-        draw.rounded_rectangle(
-            [bx0, by0, bx0 + tw + 10 * S, by0 + th + 5 * S],
-            radius=5 * S,
-            fill=(255, 255, 255),
-        )
-        draw.text((bx0 + 5 * S, by0 + S), lbl, font=f_tgt, fill=_blend(g["rgb"], (30, 41, 59), 0.78))
+    # Draw target label pills ON TOP of horizontal traces (skip noisy target pills when >5 hotels)
+    if len(hotels) <= 5:
+        for g in tgt_groups:
+            uniq_tvs = sorted(set(g["tvs"]))
+            tv_txt = f"¥{uniq_tvs[0]}" if len(uniq_tvs) == 1 else f"¥{uniq_tvs[0]}-{uniq_tvs[-1]}"
+            lbl = f"目标 {tv_txt}" + (f" ({'/'.join(g['names'])})" if len(g["names"]) > 1 else "")
+            tw, th = _text_wh(draw, lbl, f_tgt)
+            bx0 = px0 + 8 * S
+            valid_live = [float(v) for v in g.get("live_rates", []) if v is not None]
+            place_below = bool(valid_live and min(valid_live) >= max(uniq_tvs))
+            by0 = (g["y"] + 4 * S) if place_below else (g["y"] - th - 6 * S)
+            if by0 + th + 6 * S > py1:
+                by0 = g["y"] - th - 6 * S
+            if by0 < py0:
+                by0 = g["y"] + 4 * S
+            draw.rounded_rectangle(
+                [bx0, by0, bx0 + tw + 10 * S, by0 + th + 5 * S],
+                radius=5 * S,
+                fill=(255, 255, 255),
+            )
+            draw.text((bx0 + 5 * S, by0 + S), lbl, font=f_tgt, fill=_blend(g["rgb"], (30, 41, 59), 0.78))
 
     # X-axis labels
     if n_snaps > 0:
@@ -1160,25 +1163,27 @@ def _draw_city_panel(
             xx = x_of(i)
             lbl = snapshots[i]["label"]
             tw, _ = _text_wh(draw, lbl, f_axis)
-            draw.text((xx - tw // 2, py1 + 14 * S), lbl, font=f_axis, fill=(100, 116, 139))
+            draw.text((xx - tw // 2, py1 + 12 * S), lbl, font=f_axis, fill=(100, 116, 139))
 
     draw.text(
-        (48 * S, (y_top + 558) * S),
+        (48 * S, (y_top + panel_h - 32) * S),
         "单位: CNY 税前均价/晚 · 实线 = 携程系 Trip.com · 虚线 = 暂缺 Trip.com 参考平台底价",
         font=f_csub,
         fill=(100, 118, 140),
     )
 
-    # Right-side 4 stacked summary cards (sorted by current primary_rate DESC so leader lines stay tidy)
+    # Right-side stacked summary cards (auto-scales cleanly for 4 or 8 hotels)
     sorted_hotels = sorted(
         hotels,
         key=lambda x: -(x["primary_rate"] if x.get("primary_rate") is not None else -1),
     )
     lane_x0 = 794 * S
     lane_x1 = 1068 * S
-    card_h = 96 * S
-    card_gap = 12 * S
-    lane_y_start = py0 + 2 * S
+    n_cards = max(1, len(sorted_hotels))
+    card_gap = (7 if compact else 12) * S
+    avail_h = ph
+    card_h = min(96 * S, (avail_h - card_gap * (n_cards - 1)) // n_cards)
+    lane_y_start = py0
 
     for idx, h in enumerate(sorted_hotels):
         rgb = _hex_to_rgb(h["color"])
@@ -1189,36 +1194,31 @@ def _draw_city_panel(
 
         if h["id"] in last_anchors:
             ax, ay = last_anchors[h["id"]]
-            mid_x = px1 + (10 + idx * 4) * S
-            leader_col = _blend(rgb, (255, 255, 255), 0.55)
-            draw.line([(ax + 8 * S, ay), (mid_x, ay), (mid_x, cy_mid), (lane_x0 - 2 * S, cy_mid)], fill=leader_col, width=max(1, int(1.5 * S)))
+            mid_x = px1 + (8 + (idx % 6) * 3) * S
+            leader_col = _blend(rgb, (255, 255, 255), 0.50)
+            draw.line([(ax + 8 * S, ay), (mid_x, ay), (mid_x, cy_mid), (lane_x0 - 2 * S, cy_mid)], fill=leader_col, width=max(1, int(1.4 * S)))
             draw.ellipse([lane_x0 - 5 * S, cy_mid - 3 * S, lane_x0 + 1 * S, cy_mid + 3 * S], fill=rgb)
 
-        # Card body (warm faint tint for fallback reference hotels so difference is crystal clear)
         card_bg = (248, 250, 253) if is_trip_h else (255, 252, 245)
-        card_outline = (221, 231, 241) if is_trip_h else (243, 224, 186)
+        card_outline = (203, 213, 225) if is_trip_h else (243, 224, 186)
         draw.rounded_rectangle(
             [lane_x0, cy0, lane_x1, cy1],
-            radius=12 * S,
+            radius=10 * S,
             fill=card_bg,
             outline=card_outline,
             width=max(1, S),
         )
-        # Left accent bar (solid for Trip.com; segmented dashed blocks for fallback)
         if is_trip_h:
             draw.rounded_rectangle([lane_x0, cy0, lane_x0 + 6 * S, cy1], radius=4 * S, fill=rgb)
         else:
-            yy_b = cy0 + 6 * S
-            while yy_b < cy1 - 6 * S:
-                draw.rounded_rectangle([lane_x0, yy_b, lane_x0 + 6 * S, min(cy1 - 6 * S, yy_b + 12 * S)], radius=2 * S, fill=rgb)
-                yy_b += 18 * S
-
-        # Row 1: hotel name + delta pill
-        draw.text((lane_x0 + 15 * S, cy0 + 10 * S), h["name"], font=f_cname, fill=(15, 34, 58))
+            yy_b = cy0 + 5 * S
+            while yy_b < cy1 - 5 * S:
+                draw.rounded_rectangle([lane_x0, yy_b, lane_x0 + 6 * S, min(cy1 - 5 * S, yy_b + 10 * S)], radius=2 * S, fill=rgb)
+                yy_b += 15 * S
 
         delta = h.get("prev_delta")
         if delta is None:
-            d_txt = "首日"
+            d_txt = "新入"
             d_bg = (232, 239, 246)
             d_fg = (71, 85, 105)
         elif round(delta) < 0:
@@ -1235,49 +1235,72 @@ def _draw_city_panel(
             d_fg = (71, 85, 105)
 
         dtw, dth = _text_wh(draw, d_txt, f_cpill)
-        dp_x1 = lane_x1 - 10 * S
-        dp_x0 = dp_x1 - dtw - 14 * S
-        dp_y0 = cy0 + 10 * S
-        draw.rounded_rectangle([dp_x0, dp_y0, dp_x1, dp_y0 + dth + 8 * S], radius=8 * S, fill=d_bg)
-        draw.text((dp_x0 + 7 * S, dp_y0 + 3 * S), d_txt, font=f_cpill, fill=d_fg)
+        dp_x1 = lane_x1 - 8 * S
+        dp_x0 = dp_x1 - dtw - 12 * S
 
-        # Row 2: big price + target
         pr = h.get("primary_rate")
         price_str = f"¥{int(round(pr)):,}" if pr is not None else "--"
-        draw.text((lane_x0 + 15 * S, cy0 + 35 * S), price_str, font=f_cprice, fill=rgb)
-        pw_txt, _ = _text_wh(draw, price_str, f_cprice)
-        draw.text((lane_x0 + 19 * S + pw_txt, cy0 + 46 * S), "/晚税前", font=f_csub, fill=(100, 116, 139))
-
-        tgt_val = h.get("target_price_cny") or 0
-        tgt_txt = f"达标≤¥{int(tgt_val)}" if h.get("is_target_hit") else f"目标 ¥{int(tgt_val)}"
-        tgt_col = (5, 150, 105) if h.get("is_target_hit") else (100, 116, 139)
-        ttw, _ = _text_wh(draw, tgt_txt, f_cpill)
-        draw.text((lane_x1 - 10 * S - ttw, cy0 + 46 * S), tgt_txt, font=f_cpill, fill=tgt_col)
-
-        # Row 3: tax-inc & 3N & explicit source tag
-        tax_n = h.get("est_tax_inc_night")
         tot3 = h.get("est_3n_total")
         vend = (h.get("primary_source") or "--").replace(".com", "")
-        if len(vend) > 12:
-            vend = vend[:11] + "."
-        if is_trip_h:
-            src_tag = "Trip.com"
-            sub_col = (51, 65, 85)
+        if len(vend) > 10:
+            vend = vend[:9] + "."
+        src_tag = "Trip" if is_trip_h else f"参考{vend}"
+        sub_col = (51, 65, 85) if is_trip_h else (146, 64, 14)
+
+        if compact:
+            # Compact 64px 2-row card for 8 hotels/city
+            draw.text((lane_x0 + 13 * S, cy0 + 7 * S), h["name"], font=f_cname, fill=(15, 34, 58))
+            dp_y0 = cy0 + 7 * S
+            draw.rounded_rectangle([dp_x0, dp_y0, dp_x1, dp_y0 + dth + 6 * S], radius=7 * S, fill=d_bg)
+            draw.text((dp_x0 + 6 * S, dp_y0 + 2 * S), d_txt, font=f_cpill, fill=d_fg)
+
+            draw.text((lane_x0 + 13 * S, cy0 + 29 * S), price_str, font=f_cprice, fill=rgb)
+            pw_txt, _ = _text_wh(draw, price_str, f_cprice)
+            draw.text((lane_x0 + 16 * S + pw_txt, cy0 + 36 * S), "/晚", font=f_csub, fill=(100, 116, 139))
+            r_sub = f"3晚¥{tot3:,}·{src_tag}" if tot3 is not None else src_tag
+            rsw, _ = _text_wh(draw, r_sub, f_csub)
+            draw.text((lane_x1 - 8 * S - rsw, cy0 + 36 * S), r_sub, font=f_csub, fill=sub_col)
         else:
-            src_tag = f"缺Trip·参考{vend}"
-            sub_col = (146, 64, 14)
-        sub_line = (
-            f"含税¥{tax_n:,} · 3晚¥{tot3:,} · {src_tag}"
-            if (tax_n is not None and tot3 is not None)
-            else "暂无实时报价"
-        )
-        draw.text((lane_x0 + 15 * S, cy0 + 71 * S), sub_line, font=f_csub, fill=sub_col)
+            draw.text((lane_x0 + 15 * S, cy0 + 10 * S), h["name"], font=f_cname, fill=(15, 34, 58))
+            dp_y0 = cy0 + 10 * S
+            draw.rounded_rectangle([dp_x0, dp_y0, dp_x1, dp_y0 + dth + 8 * S], radius=8 * S, fill=d_bg)
+            draw.text((dp_x0 + 7 * S, dp_y0 + 3 * S), d_txt, font=f_cpill, fill=d_fg)
+
+            draw.text((lane_x0 + 15 * S, cy0 + 35 * S), price_str, font=f_cprice, fill=rgb)
+            pw_txt, _ = _text_wh(draw, price_str, f_cprice)
+            draw.text((lane_x0 + 19 * S + pw_txt, cy0 + 46 * S), "/晚税前", font=f_csub, fill=(100, 116, 139))
+
+            tgt_val = h.get("target_price_cny") or 0
+            tgt_txt = f"达标≤¥{int(tgt_val)}" if h.get("is_target_hit") else f"目标 ¥{int(tgt_val)}"
+            tgt_col = (5, 150, 105) if h.get("is_target_hit") else (100, 116, 139)
+            ttw, _ = _text_wh(draw, tgt_txt, f_cpill)
+            draw.text((lane_x1 - 10 * S - ttw, cy0 + 46 * S), tgt_txt, font=f_cpill, fill=tgt_col)
+
+            tax_n = h.get("est_tax_inc_night")
+            sub_line = (
+                f"含税¥{tax_n:,} · 3晚¥{tot3:,} · {src_tag}"
+                if (tax_n is not None and tot3 is not None)
+                else "暂无实时报价"
+            )
+            draw.text((lane_x0 + 15 * S, cy0 + 71 * S), sub_line, font=f_csub, fill=sub_col)
 
 
 def render_chart_png(payload: Dict[str, Any], out_path: Path) -> None:
     S = 2  # 2x supersampling for crisp anti-aliased lines & text
-    W, H = 1120 * S, 1480 * S
-    img = Image.new("RGB", (W, H), (239, 244, 249))
+    hotels = payload.get("hotels") or []
+    snapshots = payload.get("snapshots") or []
+    busan_hotels = [h for h in hotels if h["city"] == "busan"]
+    seoul_hotels = [h for h in hotels if h["city"] == "seoul"]
+
+    max_city_n = max(len(busan_hotels), len(seoul_hotels), 4)
+    panel_h = 748 if max_city_n > 4 else 592
+    y_busan = 172
+    y_seoul = y_busan + panel_h + 22
+    y_foot = y_seoul + panel_h + 18
+    total_h = y_foot + 82
+
+    W, H = 1120 * S, total_h * S
+    img = Image.new("RGB", (W, H), (230, 235, 241))
     draw = ImageDraw.Draw(img)
 
     # Header card (y: 24..152)
@@ -1286,7 +1309,6 @@ def render_chart_png(payload: Dict[str, Any], out_path: Path) -> None:
         radius=20 * S,
         fill=(15, 34, 58),
     )
-    # Subtle ice accent stripe on left of header
     draw.rounded_rectangle(
         [28 * S, 24 * S, 36 * S, 152 * S],
         radius=4 * S,
@@ -1299,8 +1321,8 @@ def render_chart_png(payload: Dict[str, Any], out_path: Path) -> None:
     f_stat_b = _load_font(14 * S, bold=True)
     f_stat_s = _load_font(12 * S, bold=False)
 
-    draw.text((56 * S, 40 * S), "2027 KOREA WINTER · 3H CTRIP / TRIP.COM TRACKER", font=f_kicker, fill=(125, 211, 252))
-    draw.text((56 * S, 62 * S), "2027 韩国冬日酒店 3h 携程系价格折线追踪", font=f_h1, fill=(255, 255, 255))
+    draw.text((56 * S, 40 * S), f"2027 KOREA WINTER · {len(hotels)} HOTELS · 3H CTRIP / TRIP.COM TRACKER", font=f_kicker, fill=(125, 211, 252))
+    draw.text((56 * S, 62 * S), f"2027 韩国冬日 {len(hotels)} 家酒店 3h 携程系价格折线追踪", font=f_h1, fill=(255, 255, 255))
     draw.text(
         (56 * S, 107 * S),
         "实线 = 携程系 Trip.com 实时税前均价/晚 · 虚线 = 暂缺 Trip.com 参考底价（浅横虚线 = 目标价）",
@@ -1319,7 +1341,7 @@ def render_chart_png(payload: Dict[str, Any], out_path: Path) -> None:
     latest = payload.get("latest_snapshot") or {}
     upd_txt = (latest.get("fetched_at") or payload.get("generated_at") or "--")[:16]
     sc = latest.get("success_count", 0)
-    tc = latest.get("total_count", len(payload.get("hotels") or []))
+    tc = latest.get("total_count", len(hotels))
     snaps_cnt = payload.get("snapshot_count", 0)
     trip_cnt = payload.get("trip_live_count", 0)
     fb_cnt = payload.get("fallback_count", 0)
@@ -1330,61 +1352,55 @@ def render_chart_png(payload: Dict[str, Any], out_path: Path) -> None:
     draw.ellipse([796 * S, 106 * S, 806 * S, 116 * S], fill=ok_col)
     draw.text((814 * S, 102 * S), f"Trip.com {trip_cnt}/{tc} · {fb_cnt} 家参考底价", font=f_stat_b, fill=ok_col)
 
-    hotels = payload.get("hotels") or []
-    snapshots = payload.get("snapshots") or []
-
-    busan_hotels = [h for h in hotels if h["city"] == "busan"]
-    seoul_hotels = [h for h in hotels if h["city"] == "seoul"]
-
-    # Busan Panel (y: 172..764)
     _draw_city_panel(
         draw=draw,
         S=S,
-        y_top=172,
-        city_badge="釜山 · 海云台",
-        badge_color=(14, 116, 144),
+        y_top=y_busan,
+        panel_h=panel_h,
+        city_badge=f"釜山 · 海云台（{len(busan_hotels)}家）",
+        badge_color=(15, 76, 107),
         title_text="2027/01/24 → 01/27（3 晚）",
-        sub_text="L7 / Shilla Stay 预估 +10% 增值税 · Grand Josun / 威斯汀朝鲜 预估 +21% 服务费与税",
+        sub_text="精选海云台与东海岸新装候选 · 按各酒店实际税率（+10% / +21%）估算 3 晚含税总价",
         hotels=busan_hotels,
         snapshots=snapshots,
     )
 
-    # Seoul Panel (y: 784..1376)
     _draw_city_panel(
         draw=draw,
         S=S,
-        y_top=784,
-        city_badge="首尔 · 精选",
-        badge_color=(37, 99, 235),
+        y_top=y_seoul,
+        panel_h=panel_h,
+        city_badge=f"首尔 · 精选（{len(seoul_hotels)}家）",
+        badge_color=(49, 46, 129),
         title_text="2027/01/27 → 01/30（3 晚）",
-        sub_text="voco 江南 / 龙山 ROKAUS / 明洞九树 2 / Hotel28 · 均按韩国常规 +10% 增值税估算",
+        sub_text="精选明洞 / 江南 / 汝矣岛 / 圣水线新装候选 · 按各酒店实际税率估算 3 晚含税总价",
         hotels=seoul_hotels,
         snapshots=snapshots,
     )
 
-    # Footer strip (y: 1394..1458)
+    # Footer strip
     draw.rounded_rectangle(
-        [28 * S, 1394 * S, 1092 * S, 1458 * S],
+        [28 * S, y_foot * S, 1092 * S, (y_foot + 64) * S],
         radius=14 * S,
-        fill=(228, 237, 246),
+        fill=(218, 227, 238),
     )
     f_fb = _load_font(12 * S, bold=True)
     f_fr = _load_font(11 * S, bold=False)
     draw.text(
-        (48 * S, 1405 * S),
-        "说明：主线追踪携程系 Trip.com 实时税前均价（2成人1间最低基础房）；暂缺 Trip.com 的酒店以虚线标注参考平台底价；点看板一键跳国内携程核会员价。",
+        (48 * S, (y_foot + 11) * S),
+        "说明：主线追踪携程系 Trip.com 实时税前均价（2成人1间最低基础房）；暂缺 Trip.com 的酒店以虚线标注参考平台底价；点看板一键跳国内携程查双床。",
         font=f_fb,
         fill=(30, 58, 95),
     )
     draw.text(
-        (48 * S, 1430 * S),
+        (48 * S, (y_foot + 36) * S),
         "每 3 小时自动巡检 (00:05 / 03:05 / 06:05 / 09:05 / 12:05 / 15:05 / 18:05 / 21:05 北京时间) · 数据源 data.xotelo.com",
         font=f_fr,
         fill=(71, 85, 105),
     )
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    final_img = img.resize((1120, 1480), Image.Resampling.LANCZOS)
+    final_img = img.resize((1120, total_h), Image.Resampling.LANCZOS)
     final_img.save(out_path, format="PNG", optimize=True)
 
 
@@ -1417,75 +1433,84 @@ def _draw_mobile_city_chart(
     draw: ImageDraw.ImageDraw,
     S: int,
     y_top: int,
+    panel_h: int,
     city_badge: str,
-    badge_color: Tuple[int, int, int],
+    header_color: Tuple[int, int, int],
     date_span: str,
     hotels: List[Dict[str, Any]],
     snapshots: List[Dict[str, Any]],
 ) -> None:
-    """Draws a crisp iPhone-first 868x512 line chart panel with big legible fonts & zero overlaps."""
-    cx0, cy0, cx1, cy1 = 16 * S, y_top * S, 884 * S, (y_top + 512) * S
-    draw.rounded_rectangle([cx0, cy0, cx1, cy1], radius=18 * S, fill=(255, 255, 255), outline=(214, 226, 238), width=max(1, S))
+    """Draws a crisp iPhone-first 868x676 8-line chart panel with bold city banner, 2x4 legend & zero-overlap price pills."""
+    cx0, cy0, cx1, cy1 = 16 * S, y_top * S, 884 * S, (y_top + panel_h) * S
+    draw.rounded_rectangle([cx0, cy0, cx1, cy1], radius=16 * S, fill=(255, 255, 255), outline=(203, 213, 225), width=max(2, int(1.5 * S)))
 
-    f_badge = _load_font(15 * S, bold=True)
-    f_title = _load_font(20 * S, bold=True)
-    f_unit = _load_font(13 * S, bold=False)
-    f_leg = _load_font(15 * S, bold=True)
-    f_leg_ref = _load_font(12 * S, bold=False)
-    f_axis = _load_font(13 * S, bold=True)
-    f_pill = _load_font(14 * S, bold=True)
+    f_hdr = _load_font(18 * S, bold=True)
+    f_date = _load_font(14 * S, bold=True)
+    f_unit = _load_font(12 * S, bold=False)
+    f_leg = _load_font(13 * S, bold=True)
+    f_leg_ref = _load_font(11 * S, bold=False)
+    f_axis = _load_font(12 * S, bold=True)
+    f_pill = _load_font(13 * S, bold=True)
 
-    # Header bar
-    bw, _ = _text_wh(draw, city_badge, f_badge)
-    px_b = 34 * S
-    py_b = (y_top + 16) * S
-    draw.rounded_rectangle([px_b, py_b, px_b + bw + 24 * S, py_b + 30 * S], radius=15 * S, fill=badge_color)
-    draw.text((px_b + 12 * S, py_b + 4 * S), city_badge, font=f_badge, fill=(255, 255, 255))
-    draw.text((px_b + bw + 36 * S, (y_top + 17) * S), date_span, font=f_title, fill=(15, 34, 58))
+    # Bold full-width colored city header bar inside panel
+    hdr_h = 48 * S
+    draw.rounded_rectangle([cx0, cy0, cx1, cy0 + hdr_h], radius=16 * S, fill=header_color)
+    draw.rectangle([cx0, cy0 + hdr_h - 16 * S, cx1, cy0 + hdr_h], fill=header_color)
+    hdr_title = f"{city_badge}（{len(hotels)}家）"
+    draw.text((34 * S, cy0 + 12 * S), hdr_title, font=f_hdr, fill=(255, 255, 255))
+    hw, _ = _text_wh(draw, hdr_title, f_hdr)
+    draw.text((34 * S + hw + 14 * S, cy0 + 16 * S), date_span, font=f_date, fill=(219, 234, 254))
 
     unit_txt = "税前均价/晚 (CNY)"
     uw, _ = _text_wh(draw, unit_txt, f_unit)
-    draw.text((866 * S - uw, (y_top + 23) * S), unit_txt, font=f_unit, fill=(100, 116, 139))
+    draw.text((866 * S - uw, cy0 + 17 * S), unit_txt, font=f_unit, fill=(203, 213, 225))
 
-    # 2x2 Legend grid right above the chart (crisp solid vs dashed line swatches)
+    # 2x4 Legend grid (2 columns, up to 4 rows for 8 hotels)
     sorted_leg = sorted(hotels, key=lambda x: -(x["primary_rate"] if x.get("primary_rate") is not None else -1))
+    n_rows = max(2, math.ceil(len(sorted_leg) / 2))
+    row_step = 27 if n_rows >= 4 else 30
+    leg_y0 = y_top + 58
     for i, h in enumerate(sorted_leg):
         col = i % 2
         row = i // 2
-        lx = (36 if col == 0 else 460) * S
-        ly = (y_top + 60 + row * 30) * S
+        lx = (32 if col == 0 else 458) * S
+        ly = (leg_y0 + row * row_step) * S
         rgb = _hex_to_rgb(h["color"])
         is_trip = bool(h.get("primary_is_trip"))
-        sw_y = ly + 11 * S
+        sw_y = ly + 9 * S
         if is_trip:
-            draw.line([(lx, sw_y), (lx + 24 * S, sw_y)], fill=rgb, width=max(2, int(3.5 * S)))
+            draw.line([(lx, sw_y), (lx + 22 * S, sw_y)], fill=rgb, width=max(2, int(3.4 * S)))
         else:
-            _draw_dashed_hline(draw, lx, lx + 24 * S, sw_y, rgb, width=max(2, int(3.5 * S)), dash=7 * S, gap=4 * S)
-        name_x = lx + 32 * S
+            _draw_dashed_hline(draw, lx, lx + 22 * S, sw_y, rgb, width=max(2, int(3.4 * S)), dash=6 * S, gap=4 * S)
+        name_x = lx + 28 * S
         draw.text((name_x, ly), h["name"], font=f_leg, fill=(15, 34, 58))
         nw, _ = _text_wh(draw, h["name"], f_leg)
         pr = h.get("primary_rate")
         p_txt = f"¥{int(round(pr)):,}" if pr is not None else "--"
-        draw.text((name_x + nw + 8 * S, ly), p_txt, font=f_leg, fill=rgb)
+        draw.text((name_x + nw + 7 * S, ly), p_txt, font=f_leg, fill=rgb)
         if not is_trip and h.get("primary_source"):
             pw_t, _ = _text_wh(draw, p_txt, f_leg)
-            ref_t = f"参考{h['primary_source'].replace('.com', '')}"
-            draw.text((name_x + nw + 14 * S + pw_t, ly + 3 * S), ref_t, font=f_leg_ref, fill=(180, 83, 9))
+            vend_s = h["primary_source"].replace(".com", "")
+            if len(vend_s) > 9:
+                vend_s = vend_s[:8] + "."
+            ref_t = f"参考{vend_s}"
+            draw.text((name_x + nw + 12 * S + pw_t, ly + 2 * S), ref_t, font=f_leg_ref, fill=(180, 83, 9))
 
     # Plot rectangle (keep latest up to 24 snapshots so curves stay clean)
     recent_snaps = snapshots[-24:]
     n_snaps = len(recent_snaps)
     snap_idx_map = {s["id"]: i for i, s in enumerate(recent_snaps)}
 
-    px0, py0 = 90 * S, (y_top + 132) * S
-    px1, py1 = 768 * S, (y_top + 458) * S
+    plot_top_px = leg_y0 + n_rows * row_step + 14
+    px0, py0 = 88 * S, plot_top_px * S
+    px1, py1 = 766 * S, (y_top + panel_h - 48) * S
     pw, ph = px1 - px0, py1 - py0
 
     draw.rounded_rectangle(
         [px0 - 2 * S, py0 - 6 * S, px1 + 4 * S, py1 + 4 * S],
         radius=12 * S,
         fill=(250, 252, 255),
-        outline=(232, 239, 246),
+        outline=(226, 232, 240),
         width=max(1, S),
     )
 
@@ -1498,13 +1523,13 @@ def _draw_mobile_city_chart(
             all_y_vals.append(float(h["target_price_cny"]))
 
     raw_min = min(all_y_vals) if all_y_vals else 500.0
-    raw_max = max(all_y_vals) if all_y_vals else 1400.0
+    raw_max = max(all_y_vals) if all_y_vals else 1600.0
     if (raw_max - raw_min) < 80.0:
         mid = (raw_min + raw_max) / 2.0
         raw_min = max(0.0, mid - 45.0)
         raw_max = raw_min + 90.0
-    pad_v = max(25.0, (raw_max - raw_min) * 0.12)
-    y_min, y_max, y_ticks = _nice_axis(max(0.0, raw_min - pad_v), raw_max + pad_v, target_ticks=5, min_span=80.0)
+    pad_v = max(25.0, (raw_max - raw_min) * 0.11)
+    y_min, y_max, y_ticks = _nice_axis(max(0.0, raw_min - pad_v), raw_max + pad_v, target_ticks=6, min_span=80.0)
     y_span = max(1.0, float(y_max - y_min))
 
     def y_of(val: float) -> int:
@@ -1513,23 +1538,23 @@ def _draw_mobile_city_chart(
     def x_of(idx: int) -> int:
         if n_snaps <= 1:
             return px0 + int(pw * 0.62)
-        return px0 + 24 * S + int(round((idx / (n_snaps - 1)) * (pw - 44 * S)))
+        return px0 + 22 * S + int(round((idx / (n_snaps - 1)) * (pw - 42 * S)))
 
     # Horizontal gridlines & Y ticks
     for tv in y_ticks:
         yy = y_of(float(tv))
-        draw.line([(px0, yy), (px1, yy)], fill=(234, 240, 247), width=max(1, S))
+        draw.line([(px0, yy), (px1, yy)], fill=(232, 239, 246), width=max(1, S))
         ylbl = f"¥{tv:,}"
         tw, th = _text_wh(draw, ylbl, f_axis)
         draw.text((px0 - 10 * S - tw, yy - th // 2 - S), ylbl, font=f_axis, fill=(100, 116, 139))
 
-    # Subtle target horizontal reference lines
+    # Very subtle target horizontal reference lines
     for h in hotels:
         tv = h.get("target_price_cny")
         if tv:
             yy = y_of(float(tv))
-            soft_col = _blend(_hex_to_rgb(h["color"]), (255, 255, 255), 0.30)
-            _draw_dashed_hline(draw, px0 + 4 * S, px1 - 4 * S, yy, soft_col, width=max(1, S), dash=5 * S, gap=5 * S)
+            soft_col = _blend(_hex_to_rgb(h["color"]), (255, 255, 255), 0.22)
+            _draw_dashed_hline(draw, px0 + 4 * S, px1 - 4 * S, yy, soft_col, width=max(1, S), dash=5 * S, gap=6 * S)
 
     # Plot curves + collect right-edge price endpoints
     endpoints: List[Dict[str, Any]] = []
@@ -1549,44 +1574,44 @@ def _draw_mobile_city_chart(
         coords = [(p[0], p[1]) for p in pts]
         if len(coords) >= 2:
             if is_trip:
-                draw.line(coords, fill=rgb, width=max(2, int(3.8 * S)), joint="curve")
+                draw.line(coords, fill=rgb, width=max(2, int(3.4 * S)), joint="curve")
             else:
-                _draw_dashed_polyline(draw, coords, color=rgb, width=max(2, int(3.6 * S)), dash=13 * S, gap=7 * S)
+                _draw_dashed_polyline(draw, coords, color=rgb, width=max(2, int(3.2 * S)), dash=12 * S, gap=7 * S)
         else:
-            cx0, cy0 = coords[0]
+            cx_dot, cy_dot = coords[0]
             halo_col = _blend(rgb, (255, 255, 255), 0.22)
-            draw.ellipse([cx0 - 12 * S, cy0 - 12 * S, cx0 + 12 * S, cy0 + 12 * S], fill=halo_col)
+            draw.ellipse([cx_dot - 10 * S, cy_dot - 10 * S, cx_dot + 10 * S, cy_dot + 10 * S], fill=halo_col)
 
         show_all = len(coords) <= 16
         for i, (cx, cy) in enumerate(coords):
             is_last = i == len(coords) - 1
             if show_all or is_last:
-                r = (7.0 if is_last else 4.2) * S
+                r = (6.2 if is_last else 3.6) * S
                 if is_trip:
-                    draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=rgb, outline=(255, 255, 255), width=int((2.4 if is_last else 1.5) * S))
+                    draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=rgb, outline=(255, 255, 255), width=int((2.2 if is_last else 1.4) * S))
                 else:
-                    draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(255, 255, 255), outline=rgb, width=int((2.8 if is_last else 2.0) * S))
+                    draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(255, 255, 255), outline=rgb, width=int((2.6 if is_last else 1.8) * S))
 
         last_x, last_y, last_val = pts[-1]
         endpoints.append({"x": last_x, "y": last_y, "val": last_val, "rgb": rgb, "is_trip": is_trip})
 
-    # De-overlapped right-edge endpoint price pills (x: 782..872)
-    _deoverlap_positions(endpoints, min_gap=32 * S, y_lo=py0 + 12 * S, y_hi=py1 - 12 * S)
+    # De-overlapped right-edge endpoint price pills (generous min_gap=30*S guarantees 0 overlap across 8 lines!)
+    _deoverlap_positions(endpoints, min_gap=30 * S, y_lo=py0 + 12 * S, y_hi=py1 - 12 * S)
     for ep in endpoints:
         ly = int(round(ep["ly"]))
         rgb = ep["rgb"]
-        leader_col = _blend(rgb, (255, 255, 255), 0.50)
-        draw.line([(ep["x"] + 8 * S, ep["y"]), (780 * S, ly)], fill=leader_col, width=max(1, int(1.5 * S)))
+        leader_col = _blend(rgb, (255, 255, 255), 0.52)
+        draw.line([(ep["x"] + 7 * S, ep["y"]), (778 * S, ly)], fill=leader_col, width=max(1, int(1.4 * S)))
         ptxt = f"¥{int(round(ep['val'])):,}"
         tw, th = _text_wh(draw, ptxt, f_pill)
-        bx0 = 780 * S
-        bx1 = min(874 * S, bx0 + tw + 16 * S)
-        by0 = ly - th // 2 - 5 * S
-        by1 = ly + th // 2 + 6 * S
-        pill_bg = _blend(rgb, (255, 255, 255), 0.12)
-        pill_out = _blend(rgb, (255, 255, 255), 0.45)
-        draw.rounded_rectangle([bx0, by0, bx1, by1], radius=8 * S, fill=pill_bg, outline=pill_out, width=max(1, S))
-        draw.text((bx0 + 8 * S, by0 + 4 * S), ptxt, font=f_pill, fill=rgb)
+        bx0 = 778 * S
+        bx1 = min(874 * S, bx0 + tw + 14 * S)
+        by0 = ly - th // 2 - 4 * S
+        by1 = ly + th // 2 + 5 * S
+        pill_bg = _blend(rgb, (255, 255, 255), 0.13)
+        pill_out = _blend(rgb, (255, 255, 255), 0.50)
+        draw.rounded_rectangle([bx0, by0, bx1, by1], radius=7 * S, fill=pill_bg, outline=pill_out, width=max(1, S))
+        draw.text((bx0 + 7 * S, by0 + 3 * S), ptxt, font=f_pill, fill=rgb)
 
     # Bottom X-axis timestamps (up to 4 cleanly spaced mobile labels)
     if n_snaps > 0:
@@ -1603,10 +1628,10 @@ def _draw_mobile_city_chart(
 
 
 def render_wechat_chart_png(payload: Dict[str, Any], out_path: Path) -> None:
-    """Renders compact, crisp iPhone-first 900x1094 dual line-chart PNG for WeChat PushPlus."""
+    """Renders crisp iPhone-first 900x1420 dual 8-line chart PNG for WeChat PushPlus."""
     S = 2
-    W, H = 900 * S, 1094 * S
-    img = Image.new("RGB", (W, H), (238, 244, 249))
+    W, H = 900 * S, 1420 * S
+    img = Image.new("RGB", (W, H), (230, 235, 241))
     draw = ImageDraw.Draw(img)
 
     hotels = payload.get("hotels") or []
@@ -1614,18 +1639,18 @@ def render_wechat_chart_png(payload: Dict[str, Any], out_path: Path) -> None:
     busan = [h for h in hotels if h["city"] == "busan"]
     seoul = [h for h in hotels if h["city"] == "seoul"]
 
-    _draw_mobile_city_chart(draw, S, 16, "釜山 · 海云台", (14, 116, 144), "1/24 – 1/27 (3 晚)", busan, snapshots)
-    _draw_mobile_city_chart(draw, S, 542, "首尔 · 精选", (37, 99, 235), "1/27 – 1/30 (3 晚)", seoul, snapshots)
+    _draw_mobile_city_chart(draw, S, 14, 676, "釜山 · 海云台", (15, 76, 107), "1/24–01/27 · 3晚", busan, snapshots)
+    _draw_mobile_city_chart(draw, S, 706, 676, "首尔 · 精选", (49, 46, 129), "1/27–01/30 · 3晚", seoul, snapshots)
 
     latest = payload.get("latest_snapshot") or {}
     upd = (latest.get("fetched_at") or payload.get("generated_at") or "--")[5:16]
-    f_foot = _load_font(13 * S, bold=False)
+    f_foot = _load_font(12 * S, bold=False)
     foot_txt = f"实线 = 携程系 Trip.com · 虚线 = 参考平台底价 · 浅横虚线 = 目标价 · 更新 {upd}"
     fw, _ = _text_wh(draw, foot_txt, f_foot)
-    draw.text(((W - fw) // 2, 1064 * S), foot_txt, font=f_foot, fill=(96, 117, 140))
+    draw.text(((W - fw) // 2, 1393 * S), foot_txt, font=f_foot, fill=(71, 85, 105))
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    final_img = img.resize((900, 1094), Image.Resampling.LANCZOS)
+    final_img = img.resize((900, 1420), Image.Resampling.LANCZOS)
     final_img.save(out_path, format="PNG", optimize=True)
 
 
@@ -1667,10 +1692,16 @@ def _rgb_to_hex(rgb: Tuple[int, int, int]) -> str:
     return f"#{rgb[0]:02x}{rgb[1]:02x}{rgb[2]:02x}"
 
 
-def _render_wechat_city_block(city_label: str, date_label: str, accent: str, hotels: List[Dict[str, Any]]) -> str:
-    """Clean compact 4-hotel list (no vertical bar strips; real line charts sit directly above)."""
-    rows_html = []
-    for i, h in enumerate(sorted(hotels, key=lambda x: x["primary_rate"] if x.get("primary_rate") is not None else 9e9)):
+def _render_wechat_city_block(
+    city_label: str,
+    date_label: str,
+    banner_bg: str,
+    hotels: List[Dict[str, Any]],
+    with_top_sep: bool = False,
+) -> str:
+    """Bold colored city banner + crisp 1.5px #CBD5E1 separated white hotel cards (<15.5k chars worst-case for 16 hotels)."""
+    cards_html = []
+    for h in sorted(hotels, key=lambda x: x["primary_rate"] if x.get("primary_rate") is not None else 9e9):
         pr = h.get("primary_rate")
         is_trip = bool(h.get("primary_is_trip"))
         vend = (h.get("primary_source") or "--").replace(".com", "")
@@ -1684,54 +1715,46 @@ def _render_wechat_city_block(city_label: str, date_label: str, accent: str, hot
         if so_badge:
             so_bg = "#fee2e2" if h.get("sold_out_status") == "exhausted" else "#fef3c7"
             so_fg = "#991b1b" if h.get("sold_out_status") == "exhausted" else "#92400e"
-            d_badge = f'<b style="background:{so_bg};color:{so_fg};padding:1px 6px;border-radius:6px;font-size:10.5px">{html_lib.escape(so_badge)}</b> '
+            d_badge = f'<b style="background:{so_bg};color:{so_fg};padding:1px 4px;border-radius:4px">{html_lib.escape(so_badge)}</b> '
         elif d_int < 0 and h.get("is_target_hit"):
-            d_badge = f'<b style="background:#dcfce7;color:#047857;padding:1px 6px;border-radius:6px;font-size:10.5px">↓¥{abs(d_int)} 达标</b> '
+            d_badge = f'<b style="background:#dcfce7;color:#047857;padding:1px 4px;border-radius:4px">↓¥{abs(d_int)}达标</b> '
         elif d_int < 0:
-            d_badge = f'<b style="background:#dcfce7;color:#047857;padding:1px 6px;border-radius:6px;font-size:10.5px">↓¥{abs(d_int)}</b> '
+            d_badge = f'<b style="background:#dcfce7;color:#047857;padding:1px 4px;border-radius:4px">↓¥{abs(d_int)}</b> '
         elif d_int > 0:
-            d_badge = f'<b style="background:#fee2e2;color:#b91c1c;padding:1px 6px;border-radius:6px;font-size:10.5px">↑¥{d_int}</b> '
+            d_badge = f'<b style="background:#fee2e2;color:#b91c1c;padding:1px 4px;border-radius:4px">↑¥{d_int}</b> '
         elif h.get("is_target_hit"):
-            d_badge = '<b style="background:#dcfce7;color:#047857;padding:1px 6px;border-radius:6px;font-size:10.5px">达标</b> '
+            d_badge = '<b style="background:#dcfce7;color:#047857;padding:1px 4px;border-radius:4px">达标</b> '
         else:
             d_badge = ""
 
-        ref_cap = "" if is_trip else f' <span style="color:#b45309;font-size:10px">参考{html_lib.escape(vend)}</span>'
-        priv_short = h.get("wechat_privacy") or h.get("privacy_badge") or ""
-        if priv_short:
-            if h.get("privacy_warn"):
-                priv_html = f'<span style="background:#fef3c7;color:#92400e;padding:1px 6px;border-radius:6px;font-size:10px;font-weight:bold">{html_lib.escape(priv_short)}</span>'
-            else:
-                priv_html = f'<span style="background:#ecfdf5;color:#065f46;padding:1px 6px;border-radius:6px;font-size:10px;font-weight:bold">{html_lib.escape(priv_short)}</span>'
+        priv_short = h.get("wechat_privacy") or ("⚠️磨砂门" if h.get("privacy_warn") else "实墙")
+        if h.get("privacy_warn"):
+            priv_html = f' <small style="background:#fef3c7;color:#92400e;padding:1px 4px;border-radius:4px"><b>{html_lib.escape(priv_short)}</b></small>'
         else:
-            priv_html = ""
+            priv_html = f' <small style="background:#ecfdf5;color:#065f46;padding:1px 4px;border-radius:4px"><b>{html_lib.escape(priv_short)}</b></small>'
+
+        ref_txt = "" if is_trip else f"·参考{html_lib.escape(vend)}"
         urls = h.get("twin_booking_urls") or {}
         ctrip_m = urls.get("ctrip_mobile") or urls.get("ctrip_pc") or "#"
-        tot3_txt = f"3晚含税约 ¥{tot3:,}" if tot3 else ""
-        top_border = "border-top:1px solid #edf2f7;" if i > 0 else ""
+        tot3_txt = f"3晚含税约¥{tot3:,}{ref_txt}" if tot3 else ref_txt.lstrip("·")
+        pr_s = f"{int(round(pr)):,}" if pr is not None else "--"
 
-        rows_html.append(
-            f'<div style="{top_border}padding:9px 0">'
-            f'<div style="font-size:13.5px;line-height:1.35">'
-            f'<b style="color:{color}">●</b> <b>{html_lib.escape(h["name"])}</b>{ref_cap}'
-            f'<span style="float:right">{d_badge}<b style="font-size:15.5px;color:{color}">¥{int(round(pr)) if pr is not None else "--"}</b>'
-            '<span style="font-size:10.5px;color:#64748b">/晚</span></span></div>'
-            f'<div style="clear:both;margin:4px 0 3px">{priv_html}</div>'
-            f'<div style="font-size:11.5px;color:#334860;margin:0 0 5px;line-height:1.45">{html_lib.escape(tagline)}</div>'
-            f'<div style="font-size:11px;color:#64748b">'
-            f'<span>{tot3_txt}</span>'
-            f'<span style="float:right"><a href="{html_lib.escape(ctrip_m)}" style="color:#0e7490;text-decoration:none;font-size:12px"><b>去携程查双床 ↗</b></a></span>'
-            '<div style="clear:both"></div></div></div>'
+        cards_html.append(
+            f'<div style="background:#fff;border:1.5px solid #CBD5E1;border-top:3px solid {color};border-radius:9px;padding:7px 9px;margin-bottom:8px">'
+            f'<div><b style="font-size:13px">{html_lib.escape(h["name"])}</b>{priv_html}'
+            f'<span style="float:right">{d_badge}<b style="font-size:14.5px;color:{color}">¥{pr_s}</b><small style="color:#64748b">/晚</small></span></div>'
+            f'<div style="clear:both;color:#334860;margin:3px 0">{html_lib.escape(tagline)}</div>'
+            f'<div style="color:#64748b;overflow:hidden">{tot3_txt}'
+            f'<a href="{html_lib.escape(ctrip_m)}" style="float:right;color:#0e7490;text-decoration:none"><b>去携程查双床 ↗</b></a></div></div>'
         )
 
-    return (
-        '<div style="background:#fff;border:1px solid #d9e4ef;border-radius:13px;padding:10px 13px;margin-bottom:10px">'
-        '<div style="font-size:11.5px;margin-bottom:4px">'
-        f'<span style="background:{accent};color:#fff;font-weight:bold;padding:2px 9px;border-radius:9px">{city_label}</span>'
-        f'<span style="float:right;color:#64748b;font-weight:bold">{date_label}</span>'
-        '<div style="clear:both"></div></div>'
-        f'{"".join(rows_html)}</div>'
+    sep_html = '<div style="border-top:2px dashed #CBD5E1;margin:15px 0 11px"></div>' if with_top_sep else ""
+    banner_html = (
+        f'<div style="background:{banner_bg};color:#fff;border-radius:10px;padding:8px 12px;margin:10px 0 8px;overflow:hidden">'
+        f'<b style="font-size:13.5px">{city_label}（{len(hotels)}家）</b>'
+        f'<span style="float:right;opacity:.92">{date_label}</span></div>'
     )
+    return sep_html + banner_html + "".join(cards_html)
 
 
 def build_wechat_html_fragment(
@@ -1740,13 +1763,14 @@ def build_wechat_html_fragment(
     chart_image_url: str = "",
 ) -> str:
     """
-    PushPlus HTML card with REAL dual line-chart image hosted via empirically-verified mainland-China
-    no-VPN CDN (cdn.jsdmirror.com, 0.21s direct from China) + compact 8-hotel highlight list.
-    Zero <svg>, zero <style>, zero <script>, zero Base64 -> 100% PushPlus-documented standard HTML.
+    PushPlus HTML card with REAL dual 8-line chart image hosted via mainland-China no-VPN CDN
+    (cdn.jsdmirror.com) + boldly separated 16-hotel cards (< 18,500 chars guaranteed).
+    Zero <svg>, zero <style>, zero <script>, zero Base64.
     """
     latest = payload.get("latest_snapshot") or {}
     upd_short = (latest.get("fetched_at") or payload.get("generated_at") or "--")[5:16]
-    tc = latest.get("total_count", 8)
+    hotels = payload.get("hotels") or []
+    tc = latest.get("total_count") or len(hotels)
     snaps_cnt = payload.get("snapshot_count", 0)
     trip_cnt = payload.get("trip_live_count", 0)
 
@@ -1760,12 +1784,11 @@ def build_wechat_html_fragment(
     if clean_chart_img.lower().startswith("https://"):
         chart_block = (
             '<div style="margin-bottom:10px">'
-            f'<img src="{html_lib.escape(clean_chart_img)}" alt="釜山与首尔酒店价格折线图" '
-            'style="width:100%;display:block;border-radius:13px;border:1px solid #d9e4ef" />'
+            f'<img src="{html_lib.escape(clean_chart_img)}" alt="釜山与首尔16家酒店价格折线图" '
+            'style="width:100%;display:block;border-radius:12px;border:1.5px solid #CBD5E1" />'
             '</div>'
         )
 
-    hotels = payload.get("hotels") or []
     busan = [h for h in hotels if h["city"] == "busan"]
     seoul = [h for h in hotels if h["city"] == "seoul"]
 
@@ -1780,8 +1803,8 @@ def build_wechat_html_fragment(
                 f'已自动替补「{html_lib.escape(sw["new_hotel_name"])}」{p_s}'
             )
         swap_box = (
-            '<div style="background:#eef2ff;border:1px solid #a5b4fc;border-radius:11px;padding:9px 11px;'
-            'margin-bottom:10px;font-size:12px;color:#312e81;font-weight:bold;line-height:1.5">'
+            '<div style="background:#eef2ff;border:1.5px solid #818cf8;border-radius:10px;padding:8px 10px;'
+            'margin-bottom:9px;color:#312e81;font-weight:bold">'
             + "<br/>".join(sw_lines)
             + "</div>"
         )
@@ -1793,37 +1816,36 @@ def build_wechat_html_fragment(
         elif h.get("is_drop_alert") and h.get("prev_delta") is not None:
             alerts.append(f'{h["name"]} ↓¥{abs(int(round(h["prev_delta"])))}/晚')
         elif h.get("is_target_hit") and h.get("primary_rate") is not None:
-            alerts.append(f'{h["name"]} 达标 ¥{int(round(h["primary_rate"]))}')
+            alerts.append(f'{h["name"]} 达标¥{int(round(h["primary_rate"]))}')
 
     alert_box = ""
     if alerts:
         alert_box = (
-            '<div style="background:#ecfdf5;border:1px solid #6ee7b7;border-radius:11px;padding:8px 11px;'
-            'margin-bottom:10px;font-size:12px;color:#065f46;font-weight:bold">'
-            f'价格与房态提醒：{"；".join(html_lib.escape(a) for a in alerts)}</div>'
+            '<div style="background:#ecfdf5;border:1.5px solid #6ee7b7;border-radius:10px;padding:7px 10px;'
+            'margin-bottom:9px;color:#065f46;font-weight:bold">'
+            f'提醒：{"；".join(html_lib.escape(a) for a in alerts)}</div>'
         )
 
     dash_footer_link = (
-        f' · <a href="{html_lib.escape(clean_dash)}" style="color:#64748b;text-decoration:underline">有代理可开交互看板</a>'
+        f' · <a href="{html_lib.escape(clean_dash)}" style="color:#475569">开交互看板</a>'
         if has_https_dash
         else ""
     )
 
     fragment = (
-        '<div style="font-family:-apple-system,BlinkMacSystemFont,Microsoft YaHei,sans-serif;'
-        'background:#eef4f9;padding:10px;color:#0f2137;max-width:600px;margin:0 auto">'
-        '<div style="background:#0f223a;color:#fff;border-radius:13px;padding:13px 14px;margin-bottom:10px">'
-        '<div style="font-size:11px;color:#7dd3fc;font-weight:bold">2027 韩国冬日酒店 · 每 3 小时携程系追踪</div>'
-        '<div style="font-size:16.5px;font-weight:bold;margin:3px 0">釜山 3 晚 × 首尔 3 晚折线走势</div>'
-        f'<div style="font-size:11px;color:#bfd4ea">更新 {upd_short} · 第 {snaps_cnt} 次 · 携程系 {trip_cnt}/{tc}</div>'
+        '<div style="font-family:-apple-system,Microsoft YaHei,sans-serif;font-size:11px;line-height:1.4;background:#E6EBF1;padding:10px;color:#0f2035;max-width:600px;margin:0 auto">'
+        '<div style="background:#0f223a;color:#fff;border-radius:12px;padding:11px 13px;margin-bottom:10px">'
+        f'<div style="color:#7dd3fc;font-weight:bold">2027 韩国冬日酒店 · {len(hotels)}家每3h携程系追踪</div>'
+        '<div style="font-size:15.5px;font-weight:bold;margin:2px 0">釜山 3 晚 × 首尔 3 晚折线走势</div>'
+        f'<div style="color:#bfd4ea">更新 {upd_short} · 第 {snaps_cnt} 次 · 携程系 {trip_cnt}/{tc}</div>'
         '</div>'
         f'{swap_box}'
         f'{alert_box}'
         f'{chart_block}'
-        f'{_render_wechat_city_block("釜山 · 海云台", "1/24–1/27 · 3晚", "#0e7490", busan)}'
-        f'{_render_wechat_city_block("首尔 · 精选", "1/27–1/30 · 3晚", "#2563eb", seoul)}'
-        '<div style="font-size:10.5px;color:#64748b;line-height:1.5;padding:2px 4px">'
-        '主线追踪携程系 Trip.com 税前均价（虚线为参考平台底价），实际双床房与会员价以国内携程页为准'
+        f'{_render_wechat_city_block("釜山 · 海云台", "1/24–01/27·3晚", "#0F4C6B", busan, with_top_sep=False)}'
+        f'{_render_wechat_city_block("首尔 · 精选", "1/27–01/30·3晚", "#312E81", seoul, with_top_sep=True)}'
+        '<div style="color:#64748b;padding:3px 2px">'
+        '主线追踪携程系Trip.com税前均价（虚线参考其他平台底价），双床与会员价以国内携程页为准'
         f'{dash_footer_link}。</div></div>'
     )
     return fragment

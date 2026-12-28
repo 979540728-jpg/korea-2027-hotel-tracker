@@ -56,7 +56,7 @@ jobs:
             echo "No price/artifact changes to commit."
           else
             TS=$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M')
-            git commit -m "chore(prices): update 8-hotel 3h Trip.com snapshot ($TS CST)"
+            git commit -m "chore(prices): update 16-hotel 3h Trip.com snapshot ($TS CST)"
             git pull --rebase origin main || true
             git push origin HEAD:main
           fi
