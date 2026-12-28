@@ -61,15 +61,6 @@ jobs:
             git push origin HEAD:main
           fi
 
-      - name: Wait briefly for GitHub Pages PNG update (when DASHBOARD_URL is configured)
-        env:
-          DASHBOARD_URL: ${{ secrets.DASHBOARD_URL }}
-        run: |
-          if [ -n "$DASHBOARD_URL" ]; then
-            echo "DASHBOARD_URL configured; waiting 20s for GitHub Pages deploy..."
-            sleep 20
-          fi
-
       - name: Send WeChat PushPlus / ServerChan notification
         env:
           PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}

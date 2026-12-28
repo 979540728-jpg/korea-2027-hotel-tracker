@@ -1162,105 +1162,111 @@ def build_wechat_title(payload: Dict[str, Any], is_test: bool = False) -> str:
     return title[:92]
 
 
+def _rgb_to_hex(rgb: Tuple[int, int, int]) -> str:
+    return f"#{rgb[0]:02x}{rgb[1]:02x}{rgb[2]:02x}"
+
+
+def _build_wechat_mini_bars(h: Dict[str, Any]) -> Tuple[str, str]:
+    """Pure inline-HTML/table vertical bar chart of latest up to 8 snapshots (24h window). Zero img/svg/style."""
+    pts = [
+        int(round(p["primary_rate"]))
+        for p in (h.get("history") or [])
+        if p.get("primary_rate") is not None
+    ][-8:]
+    if not pts:
+        return "", ""
+
+    lo, hi, cur = min(pts), max(pts), pts[-1]
+    rgb = _hex_to_rgb(h["color"])
+    soft_hex = _rgb_to_hex(_blend(rgb, (255, 255, 255), 0.44))
+    latest_hex = "#059669" if (h.get("is_target_hit") or h.get("is_drop_alert")) else h["color"]
+
+    n = len(pts)
+    cols = []
+    for idx, v in enumerate(pts):
+        bh = 13 if hi == lo else (6 + int(round(((v - lo) / float(hi - lo)) * 16)))
+        col_hex = latest_hex if idx == n - 1 else soft_hex
+        cols.append(f'<td width=8><div style="height:{bh}px;background:{col_hex}"></div></td>')
+
+    bars_table = (
+        '<table style="height:24px;border-collapse:separate;border-spacing:2px 0">'
+        f'<tr valign=bottom>{"".join(cols)}</tr></table>'
+    )
+    stat_str = f"近{n}次 持平¥{cur:,}" if hi == lo else f"近{n}次 低¥{lo:,} 高¥{hi:,}"
+    return bars_table, stat_str
+
+
 def _render_wechat_city_block(city_label: str, date_label: str, accent: str, hotels: List[Dict[str, Any]]) -> str:
-    rates = [h["primary_rate"] for h in hotels if h.get("primary_rate") is not None]
-    max_r = max(rates) if rates else 1500.0
     rows_html = []
-    for h in sorted(hotels, key=lambda x: x["primary_rate"] if x.get("primary_rate") is not None else 9e9):
+    for i, h in enumerate(sorted(hotels, key=lambda x: x["primary_rate"] if x.get("primary_rate") is not None else 9e9)):
         pr = h.get("primary_rate")
         is_trip = bool(h.get("primary_is_trip"))
-        tot3 = h.get("est_3n_total")
         vend = (h.get("primary_source") or "--").replace(".com", "")
         color = h["color"]
         tagline = h.get("wechat_tagline") or h.get("highlight_title") or ""
+        tot3 = h.get("est_3n_total")
 
         delta = h.get("prev_delta")
-        d_badge = ""
-        if delta is not None and round(delta) < 0:
-            d_badge = f'<span style="background:#dcfce7;color:#047857;padding:1px 6px;border-radius:8px;font-size:11px;font-weight:bold;">降¥{abs(int(round(delta)))}</span> '
-        elif delta is not None and round(delta) > 0:
-            d_badge = f'<span style="background:#fee2e2;color:#b91c1c;padding:1px 6px;border-radius:8px;font-size:11px;font-weight:bold;">涨¥{int(round(delta))}</span> '
+        d_int = int(round(delta)) if delta is not None else 0
+        if d_int < 0 and h.get("is_target_hit"):
+            d_badge = f'<b style="background:#dcfce7;color:#047857;padding:1px 5px;border-radius:6px;font-size:10px">↓¥{abs(d_int)} 达标!</b> '
+        elif d_int < 0:
+            d_badge = f'<b style="background:#dcfce7;color:#047857;padding:1px 5px;border-radius:6px;font-size:10px">↓¥{abs(d_int)}</b> '
+        elif d_int > 0:
+            d_badge = f'<b style="background:#fee2e2;color:#b91c1c;padding:1px 5px;border-radius:6px;font-size:10px">↑¥{d_int}</b> '
         elif h.get("is_target_hit"):
-            d_badge = '<span style="background:#dcfce7;color:#047857;padding:1px 6px;border-radius:8px;font-size:11px;font-weight:bold;">达标</span> '
+            d_badge = '<b style="background:#dcfce7;color:#047857;padding:1px 5px;border-radius:6px;font-size:10px">达标!</b> '
+        else:
+            d_badge = '<span style="color:#94a3b8;font-size:10px">持平</span> '
 
-        ref_cap = (
-            ""
-            if is_trip
-            else f' <span style="color:#b45309;font-size:10px;font-weight:normal;">(参考{html_lib.escape(vend)})</span>'
-        )
-
-        pct = int(round((pr / max_r) * 100)) if (pr is not None and max_r > 0) else 0
-        pct = max(14, min(100, pct))
-        bar_html = (
-            f'<div style="width:{pct}%;height:5px;background:{color};border-radius:4px;"></div>'
-            if is_trip
-            else f'<div style="width:{pct}%;height:0;border-top:2.5px dashed {color};margin-top:1px;"></div>'
-        )
-
+        ref_cap = "" if is_trip else f' <span style="color:#b45309;font-size:10px">参考{html_lib.escape(vend)}</span>'
         urls = h.get("twin_booking_urls") or {}
         ctrip_m = urls.get("ctrip_mobile") or urls.get("ctrip_pc") or "#"
+        bars_table, stat_str = _build_wechat_mini_bars(h)
+        tot3_txt = f"3晚含税约¥{tot3:,}" if tot3 else ""
+        top_border = "border-top:1px solid #edf2f7;" if i > 0 else ""
 
-        tot3_txt = f"预估 3 晚含税 ¥{tot3:,}" if tot3 else "暂无报价"
         rows_html.append(
-            f'<tr><td style="padding:9px 0;border-bottom:1px solid #edf2f7;">'
-            f'<div style="font-size:13.5px;font-weight:bold;color:#0f2137;">'
-            f'<span style="display:inline-block;width:8px;height:8px;border-radius:4px;background:{color};margin-right:5px;"></span>'
-            f'{html_lib.escape(h["name"])}{ref_cap}'
-            f'<span style="float:right;">{d_badge}'
-            f'<b style="font-size:15px;color:{color};">¥{int(round(pr)) if pr is not None else "--"}</b>'
-            f'<span style="font-size:11px;color:#64748b;font-weight:normal;">/晚</span></span></div>'
-            f'<div style="clear:both;margin:5px 0 4px;background:#edf2f7;border-radius:4px;height:5px;">{bar_html}</div>'
-            f'<div style="font-size:11.5px;color:#334860;line-height:1.45;">{html_lib.escape(tagline)}</div>'
-            f'<div style="padding-top:3px;font-size:11px;color:#64748b;">'
-            f'{tot3_txt}'
-            f'<span style="float:right;"><a href="{html_lib.escape(ctrip_m)}" style="color:#0e7490;text-decoration:none;font-weight:bold;">去携程查双床 ↗</a></span>'
-            f'</div>'
-            f'</td></tr>'
+            f'<div style="{top_border}padding:8px 0 7px">'
+            f'<div style="font-size:13px;line-height:1.35">'
+            f'<b style="color:{color}">●</b> <b>{html_lib.escape(h["name"])}</b>{ref_cap}'
+            f'<span style="float:right">{d_badge}<b style="font-size:15px;color:{color}">¥{int(round(pr)) if pr is not None else "--"}</b>'
+            '<span style="font-size:10px;color:#64748b">/晚</span></span></div>'
+            f'<div style="clear:both;font-size:11px;color:#334860;margin:2px 0 5px">{html_lib.escape(tagline)}</div>'
+            '<table style="width:100%;border-collapse:collapse;background:#f5f8fc;border-radius:7px"><tr>'
+            f'<td valign=bottom style="padding:4px 6px">{bars_table}</td>'
+            f'<td align=right style="padding:4px 7px;font-size:10.5px;color:#475569;line-height:1.4;white-space:nowrap">'
+            f'<div>{stat_str} · <b style="color:#0f2137">{tot3_txt}</b></div>'
+            f'<a href="{html_lib.escape(ctrip_m)}" style="color:#0e7490;text-decoration:none;font-size:11.5px"><b>去携程查双床 ↗</b></a>'
+            '</td></tr></table></div>'
         )
 
     return (
-        f'<div style="background:#ffffff;border:1px solid #d9e4ef;border-radius:14px;padding:12px 14px;margin-bottom:12px;">'
-        f'<table width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:4px;"><tr>'
-        f'<td><span style="background:{accent};color:#ffffff;font-size:12px;font-weight:bold;padding:3px 9px;border-radius:10px;">{city_label}</span></td>'
-        f'<td align="right" style="font-size:12px;color:#64748b;font-weight:bold;">{date_label}</td>'
-        f'</tr></table>'
-        f'<table width="100%" cellpadding="0" cellspacing="0" border="0">{"".join(rows_html)}</table>'
-        f'</div>'
+        '<div style="background:#fff;border:1px solid #d9e4ef;border-radius:13px;padding:10px 12px;margin-bottom:10px">'
+        '<div style="font-size:11.5px;margin-bottom:4px">'
+        f'<span style="background:{accent};color:#fff;font-weight:bold;padding:2px 8px;border-radius:9px">{city_label}</span>'
+        f'<span style="float:right;color:#64748b;font-weight:bold">{date_label}</span>'
+        '<div style="clear:both"></div></div>'
+        f'{"".join(rows_html)}</div>'
     )
 
 
 def build_wechat_html_fragment(payload: Dict[str, Any], dashboard_url: str = "") -> str:
     """
-    Returns exact HTML body pushed to PushPlus `content` (template='html').
-    Zero <svg>, zero <style>, zero <script>, zero Base64 -> 100% WeChat-safe & well under 20k chars.
-    When an HTTPS dashboard_url (e.g. GitHub Pages) is provided, embeds the live HTTPS PNG chart
-    and clickable interactive dashboard button at the top.
+    100% mainland-China no-VPN PushPlus HTML card:
+    Zero <img>, zero <svg>, zero <style>, zero <script>, zero Base64.
+    Pure inline HTML/table mini trend bar charts (up to 8 snapshots = 24h) + single m.ctrip.com CTA per hotel.
     """
     latest = payload.get("latest_snapshot") or {}
     upd = (latest.get("fetched_at") or payload.get("generated_at") or "--")[:16]
-    upd_ts = latest.get("fetched_ts") or int(now_shanghai().timestamp())
-    sc = latest.get("success_count", 0)
     tc = latest.get("total_count", 8)
     snaps_cnt = payload.get("snapshot_count", 0)
+    trip_cnt = payload.get("trip_live_count", 0)
 
     clean_dash = (dashboard_url or (payload.get("config") or {}).get("dashboard_url") or "").strip()
     if clean_dash and not clean_dash.endswith("/"):
         clean_dash = clean_dash + "/"
     has_https_dash = clean_dash.lower().startswith("https://")
-
-    chart_block = ""
-    if has_https_dash:
-        chart_img_url = f"{clean_dash}latest_chart.png?t={upd_ts}"
-        chart_block = (
-            '<div style="background:#ffffff;border:1px solid #d9e4ef;border-radius:14px;'
-            'padding:10px;margin-bottom:12px;text-align:center;">'
-            f'<img src="{html_lib.escape(chart_img_url)}" alt="2027韩国酒店价格折线图" '
-            'style="width:100%;max-width:600px;border-radius:10px;display:block;margin:8px auto;" />'
-            f'<a href="{html_lib.escape(clean_dash)}" '
-            'style="display:inline-block;background:#0e7490;color:#ffffff;text-decoration:none;'
-            'font-size:13px;font-weight:bold;padding:8px 18px;border-radius:20px;margin-top:4px;">'
-            '查看完整交互式折线图看板 →</a></div>'
-        )
 
     hotels = payload.get("hotels") or []
     busan = [h for h in hotels if h["city"] == "busan"]
@@ -1269,62 +1275,38 @@ def build_wechat_html_fragment(payload: Dict[str, Any], dashboard_url: str = "")
     alerts = []
     for h in hotels:
         if h.get("is_drop_alert") and h.get("prev_delta") is not None:
-            alerts.append(f'{h["name"]} 较上次降 ¥{abs(int(round(h["prev_delta"])))}/晚')
+            alerts.append(f'{h["name"]} ↓¥{abs(int(round(h["prev_delta"])))}/晚')
         elif h.get("is_target_hit") and h.get("primary_rate") is not None:
-            alerts.append(f'{h["name"]} 触达目标价 ¥{int(round(h["primary_rate"]))}')
+            alerts.append(f'{h["name"]} 达标 ¥{int(round(h["primary_rate"]))}')
 
     alert_box = ""
     if alerts:
         alert_box = (
-            '<div style="background:#ecfdf5;border:1px solid #6ee7b7;border-radius:12px;padding:9px 12px;'
-            'margin-bottom:12px;font-size:12px;color:#065f46;font-weight:bold;">'
-            f'信号触发：{"；".join(html_lib.escape(a) for a in alerts)}</div>'
+            '<div style="background:#ecfdf5;border:1px solid #6ee7b7;border-radius:11px;padding:8px 11px;'
+            'margin-bottom:11px;font-size:12px;color:#065f46;font-weight:bold">'
+            f'价格提醒：{"；".join(html_lib.escape(a) for a in alerts)}</div>'
         )
 
-    l7 = next((h for h in busan if h["id"] == "l7"), None)
-    rokaus = next((h for h in seoul if h["id"] == "rokaus"), None)
-    min_b = min((h for h in busan if h.get("est_3n_total")), key=lambda x: x["est_3n_total"], default=None)
-    min_s = min((h for h in seoul if h.get("est_3n_total")), key=lambda x: x["est_3n_total"], default=None)
-
-    combo_lines = []
-    if min_b and min_s:
-        combo_lines.append(
-            f'全场最低 6 晚含税约 <b>¥{min_b["est_3n_total"] + min_s["est_3n_total"]:,}</b>'
-            f'（{html_lib.escape(min_b["name"])} + {html_lib.escape(min_s["name"])}）'
-        )
-    if l7 and rokaus and l7.get("est_3n_total") and rokaus.get("est_3n_total"):
-        combo_lines.append(
-            f'推荐 L7 + ROKAUS 含税约 <b>¥{l7["est_3n_total"] + rokaus["est_3n_total"]:,}</b>'
-        )
-
-    combo_box = (
-        '<div style="background:#f0f9ff;border:1px solid #bae6fd;border-radius:12px;padding:10px 12px;'
-        'margin-bottom:12px;font-size:12px;color:#0c4a6e;line-height:1.6;">'
-        + "<br/>".join(combo_lines)
-        + "</div>"
-        if combo_lines
+    dash_footer_link = (
+        f' · <a href="{html_lib.escape(clean_dash)}" style="color:#64748b;text-decoration:underline">有代理时可打开完整交互大折线图</a>'
+        if has_https_dash
         else ""
     )
 
-    footer_hint = (
-        '注：主线追踪携程系 Trip.com 实时税前均价；暂缺 Trip.com 的酒店以虚线标注参考平台底价；点各酒店「国内携程查价」直达中国携程核会员价与双床房型。'
-    )
-
-    trip_cnt = payload.get("trip_live_count", 0)
     fragment = (
         '<div style="font-family:-apple-system,BlinkMacSystemFont,Microsoft YaHei,sans-serif;'
-        'background:#eef4f9;padding:12px;color:#0f2137;max-width:600px;margin:0 auto;">'
-        '<div style="background:#0f223a;color:#ffffff;border-radius:14px;padding:14px 16px;margin-bottom:12px;">'
-        '<div style="font-size:11px;color:#7dd3fc;font-weight:bold;">2027 韩国冬日酒店 · 每 3 小时携程系追踪</div>'
-        '<div style="font-size:17px;font-weight:bold;margin:4px 0;">釜山 3 晚 × 首尔 3 晚 Trip.com 行情</div>'
-        f'<div style="font-size:11px;color:#bfd4ea;">更新: {upd} (北京时间) · 第 {snaps_cnt} 次巡检 · Trip.com {trip_cnt}/{tc} 在线</div>'
+        'background:#eef4f9;padding:11px;color:#0f2137;max-width:600px;margin:0 auto">'
+        '<div style="background:#0f223a;color:#ffffff;border-radius:14px;padding:13px 15px;margin-bottom:11px">'
+        '<div style="font-size:11px;color:#7dd3fc;font-weight:bold">2027 韩国冬日酒店 · 每 3 小时携程系追踪</div>'
+        '<div style="font-size:16.5px;font-weight:bold;margin:3px 0">釜山 3 晚 × 首尔 3 晚实时走势</div>'
+        f'<div style="font-size:11px;color:#bfd4ea">更新 {upd} (北京时间) · 第 {snaps_cnt} 次巡检 · Trip.com {trip_cnt}/{tc}</div>'
         '</div>'
-        f'{chart_block}'
         f'{alert_box}'
-        f'{combo_box}'
-        f'{_render_wechat_city_block("釜山 · 海云台", "2027/01/24→27 · 3晚", "#0e7490", busan)}'
-        f'{_render_wechat_city_block("首尔 · 精选", "2027/01/27→30 · 3晚", "#2563eb", seoul)}'
-        f'<div style="font-size:11px;color:#64748b;line-height:1.5;padding:4px 4px 2px;">{footer_hint}</div></div>'
+        f'{_render_wechat_city_block("釜山 · 海云台", "1/24–1/27 · 3晚", "#0e7490", busan)}'
+        f'{_render_wechat_city_block("首尔 · 精选", "1/27–1/30 · 3晚", "#2563eb", seoul)}'
+        '<div style="font-size:10.5px;color:#64748b;line-height:1.5;padding:2px 4px">'
+        '柱状条展示近 24h（最多 8 次）税前均价走势，最右深色柱为最新价；实际双床房与会员价请点「去携程查双床」核验'
+        f'{dash_footer_link}。</div></div>'
     )
     return fragment
 
@@ -1333,19 +1315,18 @@ def write_wechat_preview(payload: Dict[str, Any], out_path: Path, dashboard_url:
     fragment = build_wechat_html_fragment(payload, dashboard_url=dashboard_url)
     char_len = len(fragment)
     byte_len = len(fragment.encode("utf-8"))
-    dash_mode = "HTTPS 云端折线图已内嵌" if (dashboard_url or (payload.get("config") or {}).get("dashboard_url") or "").lower().startswith("https://") else "纯内联卡片模式（未配置 DASHBOARD_URL）"
     preview = f"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>微信 PushPlus 推送卡片预览</title>
+  <title>微信 PushPlus 推送卡片预览（国内免代理纯内联版）</title>
 </head>
 <body style="margin:0;padding:16px;background:#dce6f0;font-family:'Microsoft YaHei',sans-serif;">
   <div style="max-width:430px;margin:0 auto;">
     <div style="background:#ffffff;border:1px solid #cbd5e1;border-radius:12px;padding:10px 12px;margin-bottom:12px;font-size:12px;color:#334155;">
-      <strong>PushPlus 微信模板实测体检：</strong>
-      {dash_mode} · 零 &lt;svg&gt; / 零 &lt;style&gt; / 零 Base64 ·
+      <strong>PushPlus 微信免代理体检：</strong>
+      纯内联 HTML 趋势柱状图 · 零 &lt;img&gt; / 零 &lt;svg&gt; / 零 &lt;style&gt; / 零 Base64 ·
       正文 <strong>{char_len:,} / 20,000</strong> 字符（{byte_len:,} bytes） ·
       标题：<code>{html_lib.escape(build_wechat_title(payload))}</code>
     </div>
@@ -1375,9 +1356,7 @@ def build_serverchan_markdown(payload: Dict[str, Any], dashboard_url: str = "") 
     if clean_dash.lower().startswith("https://"):
         lines.extend(
             [
-                f"![2027韩国酒店价格折线图]({clean_dash}latest_chart.png?t={upd_ts})",
-                "",
-                f"[查看完整交互式折线图看板 →]({clean_dash})",
+                f"（有代理时可打开[完整交互大折线图]({clean_dash})）",
                 "",
             ]
         )
@@ -1462,7 +1441,6 @@ def send_notifications(
                 "http_status": resp.status_code,
                 "content_chars": len(content_html),
                 "topic": pp_topic or None,
-                "has_chart_img": dash_url.lower().startswith("https://"),
                 "response": rj,
             }
             log_line(f"PushPlus sent (HTTP {resp.status_code}, {len(content_html)} chars): {rj}")
