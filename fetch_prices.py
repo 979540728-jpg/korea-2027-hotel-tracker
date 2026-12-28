@@ -837,12 +837,13 @@ def _draw_city_panel(
         if len(pts) == 1:
             px, py, _ = pts[0]
             dx = 0
-            if any(abs(oy - py) < 11 * S for oy in day1_occupied_y):
+            if n_snaps <= 1 and any(abs(oy - py) < 11 * S for oy in day1_occupied_y):
                 dx = (-10 if len(day1_occupied_y) % 2 == 1 else 10) * S
             day1_occupied_y.append(py)
             dot_x = px + dx
-            soft_line = _blend(rgb, (255, 255, 255), 0.40)
-            _draw_dashed_hline(draw, px0 + 14 * S, dot_x - 8 * S, py, soft_line, width=max(1, int(2 * S)), dash=4 * S, gap=4 * S)
+            if n_snaps <= 1:
+                soft_line = _blend(rgb, (255, 255, 255), 0.40)
+                _draw_dashed_hline(draw, px0 + 14 * S, dot_x - 8 * S, py, soft_line, width=max(1, int(2 * S)), dash=4 * S, gap=4 * S)
             halo_col = _blend(rgb, (255, 255, 255), 0.22)
             draw.ellipse([dot_x - 12 * S, py - 12 * S, dot_x + 12 * S, py + 12 * S], fill=halo_col)
             fill_core = rgb if is_trip_series else (255, 255, 255)
@@ -1301,6 +1302,10 @@ def _draw_mobile_city_chart(
                 draw.line(coords, fill=rgb, width=max(2, int(3.8 * S)), joint="curve")
             else:
                 _draw_dashed_polyline(draw, coords, color=rgb, width=max(2, int(3.6 * S)), dash=13 * S, gap=7 * S)
+        else:
+            cx0, cy0 = coords[0]
+            halo_col = _blend(rgb, (255, 255, 255), 0.22)
+            draw.ellipse([cx0 - 12 * S, cy0 - 12 * S, cx0 + 12 * S, cy0 + 12 * S], fill=halo_col)
 
         show_all = len(coords) <= 16
         for i, (cx, cy) in enumerate(coords):
@@ -1432,7 +1437,15 @@ def _render_wechat_city_block(city_label: str, date_label: str, accent: str, hot
         else:
             d_badge = ""
 
-        ref_cap = "" if is_trip else f' <span style="color:#b45309;font-size:10.5px">参考{html_lib.escape(vend)}</span>'
+        ref_cap = "" if is_trip else f' <span style="color:#b45309;font-size:10px">参考{html_lib.escape(vend)}</span>'
+        priv_short = h.get("wechat_privacy") or h.get("privacy_badge") or ""
+        if priv_short:
+            if h.get("privacy_warn"):
+                priv_html = f'<span style="background:#fef3c7;color:#92400e;padding:1px 6px;border-radius:6px;font-size:10px;font-weight:bold">{html_lib.escape(priv_short)}</span>'
+            else:
+                priv_html = f'<span style="background:#ecfdf5;color:#065f46;padding:1px 6px;border-radius:6px;font-size:10px;font-weight:bold">{html_lib.escape(priv_short)}</span>'
+        else:
+            priv_html = ""
         urls = h.get("twin_booking_urls") or {}
         ctrip_m = urls.get("ctrip_mobile") or urls.get("ctrip_pc") or "#"
         tot3_txt = f"3晚含税约 ¥{tot3:,}" if tot3 else ""
@@ -1444,7 +1457,8 @@ def _render_wechat_city_block(city_label: str, date_label: str, accent: str, hot
             f'<b style="color:{color}">●</b> <b>{html_lib.escape(h["name"])}</b>{ref_cap}'
             f'<span style="float:right">{d_badge}<b style="font-size:15.5px;color:{color}">¥{int(round(pr)) if pr is not None else "--"}</b>'
             '<span style="font-size:10.5px;color:#64748b">/晚</span></span></div>'
-            f'<div style="clear:both;font-size:11.5px;color:#334860;margin:3px 0 5px;line-height:1.45">{html_lib.escape(tagline)}</div>'
+            f'<div style="clear:both;margin:4px 0 3px">{priv_html}</div>'
+            f'<div style="font-size:11.5px;color:#334860;margin:0 0 5px;line-height:1.45">{html_lib.escape(tagline)}</div>'
             f'<div style="font-size:11px;color:#64748b">'
             f'<span>{tot3_txt}</span>'
             f'<span style="float:right"><a href="{html_lib.escape(ctrip_m)}" style="color:#0e7490;text-decoration:none;font-size:12px"><b>去携程查双床 ↗</b></a></span>'

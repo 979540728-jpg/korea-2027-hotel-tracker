@@ -494,6 +494,22 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
       color: var(--muted);
       margin-top: 2px;
     }}
+    .hcard-privacy {{
+      display: inline-block;
+      margin-top: 6px;
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: var(--good-soft);
+      color: #065f46;
+      border: 1px solid rgba(5, 150, 105, 0.25);
+    }}
+    .hcard-privacy.warn {{
+      background: var(--warn-soft);
+      color: #92400e;
+      border-color: rgba(217, 119, 6, 0.34);
+    }}
     .hcard-highlight {{
       margin-top: 7px;
       font-size: 13.5px;
@@ -1126,7 +1142,8 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
 
         if (pts.length === 1) {{
           const p = pts[0];
-          svgParts.push(`<circle cx="${{p.x.toFixed(1)}}" cy="${{p.y.toFixed(1)}}" r="6" fill="${{isTrip ? h.color : '#ffffff'}}" stroke="${{isTrip ? '#ffffff' : h.color}}" stroke-width="2.4" opacity="${{opacity}}" />`);
+          svgParts.push(`<circle cx="${{p.x.toFixed(1)}}" cy="${{p.y.toFixed(1)}}" r="9.5" fill="${{h.color}}" fill-opacity="0.18" opacity="${{opacity}}" />`);
+          svgParts.push(`<circle cx="${{p.x.toFixed(1)}}" cy="${{p.y.toFixed(1)}}" r="5.6" fill="${{isTrip ? h.color : '#ffffff'}}" stroke="${{isTrip ? '#ffffff' : h.color}}" stroke-width="2.4" opacity="${{opacity}}" />`);
         }} else if (pts.length >= 2) {{
           const d = pts.map((p, i) => (i === 0 ? 'M' : 'L') + p.x.toFixed(1) + ',' + p.y.toFixed(1)).join(' ');
           const dashAttr = isTrip ? '' : ' stroke-dasharray="6 4"';
@@ -1296,6 +1313,9 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
       const photoFile = h.photo_file || (h.id + '.jpg');
       const photoSrc = h.photo_data_uri || ('./hotel_photos/' + photoFile);
       const photoCap = h.photo_caption || (h.name + ' · 客房实拍');
+      const privBadge = h.privacy_badge
+        ? `<div class="hcard-privacy ${{h.privacy_warn ? 'warn' : ''}}">${{esc(h.privacy_badge)}}</div>`
+        : '';
 
       return `
         <article class="hcard">
@@ -1309,6 +1329,7 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
               <div style="min-width:0;flex:1;">
                 <h3 class="hcard-name">${{esc(h.name)}}</h3>
                 <div class="hcard-en">${{esc(h.name_en)}}</div>
+                ${{privBadge}}
                 <div class="hcard-highlight">${{esc(h.highlight_title || '')}}</div>
               </div>
               <div class="price-col">
