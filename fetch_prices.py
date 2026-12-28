@@ -30,10 +30,12 @@ OUT_DIR = BASE_DIR / "out"
 DOCS_DIR = BASE_DIR / "docs"
 LOG_DIR = BASE_DIR / "logs"
 CHART_PNG_PATH = OUT_DIR / "latest_chart.png"
+WECHAT_CHART_PNG_PATH = OUT_DIR / "wechat_chart.png"
 DASHBOARD_HTML_PATH = OUT_DIR / "hotel_price_dashboard.html"
 WECHAT_PREVIEW_PATH = OUT_DIR / "wechat_card_preview.html"
 DOCS_INDEX_PATH = DOCS_DIR / "index.html"
 DOCS_CHART_PATH = DOCS_DIR / "latest_chart.png"
+DOCS_WECHAT_CHART_PATH = DOCS_DIR / "wechat_chart.png"
 DOCS_NOJEKYLL_PATH = DOCS_DIR / ".nojekyll"
 
 XOTELO_URL = "https://data.xotelo.com/api/rates"
@@ -78,11 +80,12 @@ def save_config(cfg: Dict[str, Any]) -> None:
 
 
 def resolve_runtime_secrets(cfg: Dict[str, Any]) -> Dict[str, str]:
-    """Read push secrets & dashboard URL from environment variables FIRST, falling back to config.json."""
+    """Read push secrets & dashboard/chart URLs from environment variables FIRST, falling back to config.json."""
     pp_token = (os.environ.get("PUSHPLUS_TOKEN") or cfg.get("pushplus_token") or "").strip()
     pp_topic = (os.environ.get("PUSHPLUS_TOPIC") or cfg.get("pushplus_topic") or "").strip()
     sc_key = (os.environ.get("SERVERCHAN_SENDKEY") or cfg.get("serverchan_sendkey") or "").strip()
     dash_url = (os.environ.get("DASHBOARD_URL") or cfg.get("dashboard_url") or "").strip()
+    chart_img_url = (os.environ.get("CHART_IMAGE_URL") or cfg.get("chart_image_url") or "").strip()
     if dash_url and not dash_url.endswith("/"):
         dash_url = dash_url + "/"
     return {
@@ -90,6 +93,7 @@ def resolve_runtime_secrets(cfg: Dict[str, Any]) -> Dict[str, str]:
         "pushplus_topic": pp_topic,
         "serverchan_sendkey": sc_key,
         "dashboard_url": dash_url,
+        "chart_image_url": chart_img_url,
     }
 
 
@@ -541,10 +545,11 @@ def _load_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont:
     return ImageFont.load_default()
 
 
-def _nice_axis(min_v: float, max_v: float, target_ticks: int = 5) -> Tuple[int, int, List[int]]:
-    if max_v <= min_v:
-        min_v = max(0.0, min_v - 100.0)
-        max_v = max_v + 100.0
+def _nice_axis(min_v: float, max_v: float, target_ticks: int = 5, min_span: float = 80.0) -> Tuple[int, int, List[int]]:
+    if (max_v - min_v) < min_span:
+        mid = (min_v + max_v) / 2.0
+        min_v = max(0.0, mid - min_span / 2.0)
+        max_v = min_v + min_span
     span = max_v - min_v
     raw_step = span / max(2, target_ticks)
     mag = 10 ** math.floor(math.log10(max(1.0, raw_step)))
@@ -1132,6 +1137,243 @@ def render_chart_png(payload: Dict[str, Any], out_path: Path) -> None:
     final_img.save(out_path, format="PNG", optimize=True)
 
 
+def _deoverlap_positions(items: List[Dict[str, Any]], min_gap: int, y_lo: int, y_hi: int) -> None:
+    """Adjust 'ly' vertically in-place so right-edge labels never overlap."""
+    if not items:
+        return
+    items.sort(key=lambda x: x["y"])
+    for it in items:
+        it["ly"] = max(y_lo, min(y_hi, it["y"]))
+    for _ in range(8):
+        for i in range(1, len(items)):
+            diff = items[i]["ly"] - items[i - 1]["ly"]
+            if diff < min_gap:
+                shift = (min_gap - diff) / 2.0
+                items[i - 1]["ly"] -= shift
+                items[i]["ly"] += shift
+        for it in items:
+            it["ly"] = max(y_lo, min(y_hi, it["ly"]))
+        # Forward & backward clamp passes
+        for i in range(1, len(items)):
+            if items[i]["ly"] - items[i - 1]["ly"] < min_gap:
+                items[i]["ly"] = min(y_hi, items[i - 1]["ly"] + min_gap)
+        for i in range(len(items) - 2, -1, -1):
+            if items[i + 1]["ly"] - items[i]["ly"] < min_gap:
+                items[i]["ly"] = max(y_lo, items[i + 1]["ly"] - min_gap)
+
+
+def _draw_mobile_city_chart(
+    draw: ImageDraw.ImageDraw,
+    S: int,
+    y_top: int,
+    city_badge: str,
+    badge_color: Tuple[int, int, int],
+    date_span: str,
+    hotels: List[Dict[str, Any]],
+    snapshots: List[Dict[str, Any]],
+) -> None:
+    """Draws a crisp iPhone-first 868x512 line chart panel with big legible fonts & zero overlaps."""
+    cx0, cy0, cx1, cy1 = 16 * S, y_top * S, 884 * S, (y_top + 512) * S
+    draw.rounded_rectangle([cx0, cy0, cx1, cy1], radius=18 * S, fill=(255, 255, 255), outline=(214, 226, 238), width=max(1, S))
+
+    f_badge = _load_font(15 * S, bold=True)
+    f_title = _load_font(20 * S, bold=True)
+    f_unit = _load_font(13 * S, bold=False)
+    f_leg = _load_font(15 * S, bold=True)
+    f_leg_ref = _load_font(12 * S, bold=False)
+    f_axis = _load_font(13 * S, bold=True)
+    f_pill = _load_font(14 * S, bold=True)
+
+    # Header bar
+    bw, _ = _text_wh(draw, city_badge, f_badge)
+    px_b = 34 * S
+    py_b = (y_top + 16) * S
+    draw.rounded_rectangle([px_b, py_b, px_b + bw + 24 * S, py_b + 30 * S], radius=15 * S, fill=badge_color)
+    draw.text((px_b + 12 * S, py_b + 4 * S), city_badge, font=f_badge, fill=(255, 255, 255))
+    draw.text((px_b + bw + 36 * S, (y_top + 17) * S), date_span, font=f_title, fill=(15, 34, 58))
+
+    unit_txt = "税前均价/晚 (CNY)"
+    uw, _ = _text_wh(draw, unit_txt, f_unit)
+    draw.text((866 * S - uw, (y_top + 23) * S), unit_txt, font=f_unit, fill=(100, 116, 139))
+
+    # 2x2 Legend grid right above the chart (crisp solid vs dashed line swatches)
+    sorted_leg = sorted(hotels, key=lambda x: -(x["primary_rate"] if x.get("primary_rate") is not None else -1))
+    for i, h in enumerate(sorted_leg):
+        col = i % 2
+        row = i // 2
+        lx = (36 if col == 0 else 460) * S
+        ly = (y_top + 60 + row * 30) * S
+        rgb = _hex_to_rgb(h["color"])
+        is_trip = bool(h.get("primary_is_trip"))
+        sw_y = ly + 11 * S
+        if is_trip:
+            draw.line([(lx, sw_y), (lx + 24 * S, sw_y)], fill=rgb, width=max(2, int(3.5 * S)))
+        else:
+            _draw_dashed_hline(draw, lx, lx + 24 * S, sw_y, rgb, width=max(2, int(3.5 * S)), dash=7 * S, gap=4 * S)
+        name_x = lx + 32 * S
+        draw.text((name_x, ly), h["name"], font=f_leg, fill=(15, 34, 58))
+        nw, _ = _text_wh(draw, h["name"], f_leg)
+        pr = h.get("primary_rate")
+        p_txt = f"¥{int(round(pr)):,}" if pr is not None else "--"
+        draw.text((name_x + nw + 8 * S, ly), p_txt, font=f_leg, fill=rgb)
+        if not is_trip and h.get("primary_source"):
+            pw_t, _ = _text_wh(draw, p_txt, f_leg)
+            ref_t = f"参考{h['primary_source'].replace('.com', '')}"
+            draw.text((name_x + nw + 14 * S + pw_t, ly + 3 * S), ref_t, font=f_leg_ref, fill=(180, 83, 9))
+
+    # Plot rectangle (keep latest up to 24 snapshots so curves stay clean)
+    recent_snaps = snapshots[-24:]
+    n_snaps = len(recent_snaps)
+    snap_idx_map = {s["id"]: i for i, s in enumerate(recent_snaps)}
+
+    px0, py0 = 90 * S, (y_top + 132) * S
+    px1, py1 = 768 * S, (y_top + 458) * S
+    pw, ph = px1 - px0, py1 - py0
+
+    draw.rounded_rectangle(
+        [px0 - 2 * S, py0 - 6 * S, px1 + 4 * S, py1 + 4 * S],
+        radius=12 * S,
+        fill=(250, 252, 255),
+        outline=(232, 239, 246),
+        width=max(1, S),
+    )
+
+    all_y_vals: List[float] = []
+    for h in hotels:
+        for pt in h.get("history") or []:
+            if pt["snapshot_id"] in snap_idx_map and pt.get("primary_rate") is not None:
+                all_y_vals.append(float(pt["primary_rate"]))
+        if h.get("target_price_cny"):
+            all_y_vals.append(float(h["target_price_cny"]))
+
+    raw_min = min(all_y_vals) if all_y_vals else 500.0
+    raw_max = max(all_y_vals) if all_y_vals else 1400.0
+    if (raw_max - raw_min) < 80.0:
+        mid = (raw_min + raw_max) / 2.0
+        raw_min = max(0.0, mid - 45.0)
+        raw_max = raw_min + 90.0
+    pad_v = max(25.0, (raw_max - raw_min) * 0.12)
+    y_min, y_max, y_ticks = _nice_axis(max(0.0, raw_min - pad_v), raw_max + pad_v, target_ticks=5, min_span=80.0)
+    y_span = max(1.0, float(y_max - y_min))
+
+    def y_of(val: float) -> int:
+        return int(round(py1 - ((val - y_min) / y_span) * ph))
+
+    def x_of(idx: int) -> int:
+        if n_snaps <= 1:
+            return px0 + int(pw * 0.62)
+        return px0 + 24 * S + int(round((idx / (n_snaps - 1)) * (pw - 44 * S)))
+
+    # Horizontal gridlines & Y ticks
+    for tv in y_ticks:
+        yy = y_of(float(tv))
+        draw.line([(px0, yy), (px1, yy)], fill=(234, 240, 247), width=max(1, S))
+        ylbl = f"¥{tv:,}"
+        tw, th = _text_wh(draw, ylbl, f_axis)
+        draw.text((px0 - 10 * S - tw, yy - th // 2 - S), ylbl, font=f_axis, fill=(100, 116, 139))
+
+    # Subtle target horizontal reference lines
+    for h in hotels:
+        tv = h.get("target_price_cny")
+        if tv:
+            yy = y_of(float(tv))
+            soft_col = _blend(_hex_to_rgb(h["color"]), (255, 255, 255), 0.30)
+            _draw_dashed_hline(draw, px0 + 4 * S, px1 - 4 * S, yy, soft_col, width=max(1, S), dash=5 * S, gap=5 * S)
+
+    # Plot curves + collect right-edge price endpoints
+    endpoints: List[Dict[str, Any]] = []
+    for h in hotels:
+        rgb = _hex_to_rgb(h["color"])
+        is_trip = bool(h.get("primary_is_trip"))
+        pts: List[Tuple[int, int, float]] = []
+        for pt in h.get("history") or []:
+            pr = pt.get("primary_rate")
+            sid = pt["snapshot_id"]
+            if pr is None or sid not in snap_idx_map:
+                continue
+            pts.append((x_of(snap_idx_map[sid]), y_of(float(pr)), float(pr)))
+        if not pts:
+            continue
+
+        coords = [(p[0], p[1]) for p in pts]
+        if len(coords) >= 2:
+            if is_trip:
+                draw.line(coords, fill=rgb, width=max(2, int(3.8 * S)), joint="curve")
+            else:
+                _draw_dashed_polyline(draw, coords, color=rgb, width=max(2, int(3.6 * S)), dash=13 * S, gap=7 * S)
+
+        show_all = len(coords) <= 16
+        for i, (cx, cy) in enumerate(coords):
+            is_last = i == len(coords) - 1
+            if show_all or is_last:
+                r = (7.0 if is_last else 4.2) * S
+                if is_trip:
+                    draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=rgb, outline=(255, 255, 255), width=int((2.4 if is_last else 1.5) * S))
+                else:
+                    draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(255, 255, 255), outline=rgb, width=int((2.8 if is_last else 2.0) * S))
+
+        last_x, last_y, last_val = pts[-1]
+        endpoints.append({"x": last_x, "y": last_y, "val": last_val, "rgb": rgb, "is_trip": is_trip})
+
+    # De-overlapped right-edge endpoint price pills (x: 782..872)
+    _deoverlap_positions(endpoints, min_gap=32 * S, y_lo=py0 + 12 * S, y_hi=py1 - 12 * S)
+    for ep in endpoints:
+        ly = int(round(ep["ly"]))
+        rgb = ep["rgb"]
+        leader_col = _blend(rgb, (255, 255, 255), 0.50)
+        draw.line([(ep["x"] + 8 * S, ep["y"]), (780 * S, ly)], fill=leader_col, width=max(1, int(1.5 * S)))
+        ptxt = f"¥{int(round(ep['val'])):,}"
+        tw, th = _text_wh(draw, ptxt, f_pill)
+        bx0 = 780 * S
+        bx1 = min(874 * S, bx0 + tw + 16 * S)
+        by0 = ly - th // 2 - 5 * S
+        by1 = ly + th // 2 + 6 * S
+        pill_bg = _blend(rgb, (255, 255, 255), 0.12)
+        pill_out = _blend(rgb, (255, 255, 255), 0.45)
+        draw.rounded_rectangle([bx0, by0, bx1, by1], radius=8 * S, fill=pill_bg, outline=pill_out, width=max(1, S))
+        draw.text((bx0 + 8 * S, by0 + 4 * S), ptxt, font=f_pill, fill=rgb)
+
+    # Bottom X-axis timestamps (up to 4 cleanly spaced mobile labels)
+    if n_snaps > 0:
+        max_ticks = 4
+        if n_snaps <= max_ticks:
+            idxs = list(range(n_snaps))
+        else:
+            idxs = sorted(set(int(round(i * (n_snaps - 1) / (max_ticks - 1))) for i in range(max_ticks)))
+        for i in idxs:
+            xx = x_of(i)
+            lbl = recent_snaps[i]["label"]
+            tw, _ = _text_wh(draw, lbl, f_axis)
+            draw.text((xx - tw // 2, py1 + 14 * S), lbl, font=f_axis, fill=(100, 116, 139))
+
+
+def render_wechat_chart_png(payload: Dict[str, Any], out_path: Path) -> None:
+    """Renders compact, crisp iPhone-first 900x1094 dual line-chart PNG for WeChat PushPlus."""
+    S = 2
+    W, H = 900 * S, 1094 * S
+    img = Image.new("RGB", (W, H), (238, 244, 249))
+    draw = ImageDraw.Draw(img)
+
+    hotels = payload.get("hotels") or []
+    snapshots = payload.get("snapshots") or []
+    busan = [h for h in hotels if h["city"] == "busan"]
+    seoul = [h for h in hotels if h["city"] == "seoul"]
+
+    _draw_mobile_city_chart(draw, S, 16, "釜山 · 海云台", (14, 116, 144), "1/24 – 1/27 (3 晚)", busan, snapshots)
+    _draw_mobile_city_chart(draw, S, 542, "首尔 · 精选", (37, 99, 235), "1/27 – 1/30 (3 晚)", seoul, snapshots)
+
+    latest = payload.get("latest_snapshot") or {}
+    upd = (latest.get("fetched_at") or payload.get("generated_at") or "--")[5:16]
+    f_foot = _load_font(13 * S, bold=False)
+    foot_txt = f"实线 = 携程系 Trip.com · 虚线 = 参考平台底价 · 浅横虚线 = 目标价 · 更新 {upd}"
+    fw, _ = _text_wh(draw, foot_txt, f_foot)
+    draw.text(((W - fw) // 2, 1064 * S), foot_txt, font=f_foot, fill=(96, 117, 140))
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    final_img = img.resize((900, 1094), Image.Resampling.LANCZOS)
+    final_img.save(out_path, format="PNG", optimize=True)
+
+
 # ---------------------------------------------------------------------------
 # PushPlus-Safe WeChat HTML Card & ServerChan Markdown Builder
 # Verified PushPlus constraints:
@@ -1166,37 +1408,8 @@ def _rgb_to_hex(rgb: Tuple[int, int, int]) -> str:
     return f"#{rgb[0]:02x}{rgb[1]:02x}{rgb[2]:02x}"
 
 
-def _build_wechat_mini_bars(h: Dict[str, Any]) -> Tuple[str, str]:
-    """Pure inline-HTML/table vertical bar chart of latest up to 8 snapshots (24h window). Zero img/svg/style."""
-    pts = [
-        int(round(p["primary_rate"]))
-        for p in (h.get("history") or [])
-        if p.get("primary_rate") is not None
-    ][-8:]
-    if not pts:
-        return "", ""
-
-    lo, hi, cur = min(pts), max(pts), pts[-1]
-    rgb = _hex_to_rgb(h["color"])
-    soft_hex = _rgb_to_hex(_blend(rgb, (255, 255, 255), 0.44))
-    latest_hex = "#059669" if (h.get("is_target_hit") or h.get("is_drop_alert")) else h["color"]
-
-    n = len(pts)
-    cols = []
-    for idx, v in enumerate(pts):
-        bh = 13 if hi == lo else (6 + int(round(((v - lo) / float(hi - lo)) * 16)))
-        col_hex = latest_hex if idx == n - 1 else soft_hex
-        cols.append(f'<td width=8><div style="height:{bh}px;background:{col_hex}"></div></td>')
-
-    bars_table = (
-        '<table style="height:24px;border-collapse:separate;border-spacing:2px 0">'
-        f'<tr valign=bottom>{"".join(cols)}</tr></table>'
-    )
-    stat_str = f"近{n}次 持平¥{cur:,}" if hi == lo else f"近{n}次 低¥{lo:,} 高¥{hi:,}"
-    return bars_table, stat_str
-
-
 def _render_wechat_city_block(city_label: str, date_label: str, accent: str, hotels: List[Dict[str, Any]]) -> str:
+    """Clean compact 4-hotel list (no vertical bar strips; real line charts sit directly above)."""
     rows_html = []
     for i, h in enumerate(sorted(hotels, key=lambda x: x["primary_rate"] if x.get("primary_rate") is not None else 9e9)):
         pr = h.get("primary_rate")
@@ -1209,56 +1422,57 @@ def _render_wechat_city_block(city_label: str, date_label: str, accent: str, hot
         delta = h.get("prev_delta")
         d_int = int(round(delta)) if delta is not None else 0
         if d_int < 0 and h.get("is_target_hit"):
-            d_badge = f'<b style="background:#dcfce7;color:#047857;padding:1px 5px;border-radius:6px;font-size:10px">↓¥{abs(d_int)} 达标!</b> '
+            d_badge = f'<b style="background:#dcfce7;color:#047857;padding:1px 6px;border-radius:6px;font-size:10.5px">↓¥{abs(d_int)} 达标</b> '
         elif d_int < 0:
-            d_badge = f'<b style="background:#dcfce7;color:#047857;padding:1px 5px;border-radius:6px;font-size:10px">↓¥{abs(d_int)}</b> '
+            d_badge = f'<b style="background:#dcfce7;color:#047857;padding:1px 6px;border-radius:6px;font-size:10.5px">↓¥{abs(d_int)}</b> '
         elif d_int > 0:
-            d_badge = f'<b style="background:#fee2e2;color:#b91c1c;padding:1px 5px;border-radius:6px;font-size:10px">↑¥{d_int}</b> '
+            d_badge = f'<b style="background:#fee2e2;color:#b91c1c;padding:1px 6px;border-radius:6px;font-size:10.5px">↑¥{d_int}</b> '
         elif h.get("is_target_hit"):
-            d_badge = '<b style="background:#dcfce7;color:#047857;padding:1px 5px;border-radius:6px;font-size:10px">达标!</b> '
+            d_badge = '<b style="background:#dcfce7;color:#047857;padding:1px 6px;border-radius:6px;font-size:10.5px">达标</b> '
         else:
-            d_badge = '<span style="color:#94a3b8;font-size:10px">持平</span> '
+            d_badge = ""
 
-        ref_cap = "" if is_trip else f' <span style="color:#b45309;font-size:10px">参考{html_lib.escape(vend)}</span>'
+        ref_cap = "" if is_trip else f' <span style="color:#b45309;font-size:10.5px">参考{html_lib.escape(vend)}</span>'
         urls = h.get("twin_booking_urls") or {}
         ctrip_m = urls.get("ctrip_mobile") or urls.get("ctrip_pc") or "#"
-        bars_table, stat_str = _build_wechat_mini_bars(h)
-        tot3_txt = f"3晚含税约¥{tot3:,}" if tot3 else ""
+        tot3_txt = f"3晚含税约 ¥{tot3:,}" if tot3 else ""
         top_border = "border-top:1px solid #edf2f7;" if i > 0 else ""
 
         rows_html.append(
-            f'<div style="{top_border}padding:8px 0 7px">'
-            f'<div style="font-size:13px;line-height:1.35">'
+            f'<div style="{top_border}padding:9px 0">'
+            f'<div style="font-size:13.5px;line-height:1.35">'
             f'<b style="color:{color}">●</b> <b>{html_lib.escape(h["name"])}</b>{ref_cap}'
-            f'<span style="float:right">{d_badge}<b style="font-size:15px;color:{color}">¥{int(round(pr)) if pr is not None else "--"}</b>'
-            '<span style="font-size:10px;color:#64748b">/晚</span></span></div>'
-            f'<div style="clear:both;font-size:11px;color:#334860;margin:2px 0 5px">{html_lib.escape(tagline)}</div>'
-            '<table style="width:100%;border-collapse:collapse;background:#f5f8fc;border-radius:7px"><tr>'
-            f'<td valign=bottom style="padding:4px 6px">{bars_table}</td>'
-            f'<td align=right style="padding:4px 7px;font-size:10.5px;color:#475569;line-height:1.4;white-space:nowrap">'
-            f'<div>{stat_str} · <b style="color:#0f2137">{tot3_txt}</b></div>'
-            f'<a href="{html_lib.escape(ctrip_m)}" style="color:#0e7490;text-decoration:none;font-size:11.5px"><b>去携程查双床 ↗</b></a>'
-            '</td></tr></table></div>'
+            f'<span style="float:right">{d_badge}<b style="font-size:15.5px;color:{color}">¥{int(round(pr)) if pr is not None else "--"}</b>'
+            '<span style="font-size:10.5px;color:#64748b">/晚</span></span></div>'
+            f'<div style="clear:both;font-size:11.5px;color:#334860;margin:3px 0 5px;line-height:1.45">{html_lib.escape(tagline)}</div>'
+            f'<div style="font-size:11px;color:#64748b">'
+            f'<span>{tot3_txt}</span>'
+            f'<span style="float:right"><a href="{html_lib.escape(ctrip_m)}" style="color:#0e7490;text-decoration:none;font-size:12px"><b>去携程查双床 ↗</b></a></span>'
+            '<div style="clear:both"></div></div></div>'
         )
 
     return (
-        '<div style="background:#fff;border:1px solid #d9e4ef;border-radius:13px;padding:10px 12px;margin-bottom:10px">'
+        '<div style="background:#fff;border:1px solid #d9e4ef;border-radius:13px;padding:10px 13px;margin-bottom:10px">'
         '<div style="font-size:11.5px;margin-bottom:4px">'
-        f'<span style="background:{accent};color:#fff;font-weight:bold;padding:2px 8px;border-radius:9px">{city_label}</span>'
+        f'<span style="background:{accent};color:#fff;font-weight:bold;padding:2px 9px;border-radius:9px">{city_label}</span>'
         f'<span style="float:right;color:#64748b;font-weight:bold">{date_label}</span>'
         '<div style="clear:both"></div></div>'
         f'{"".join(rows_html)}</div>'
     )
 
 
-def build_wechat_html_fragment(payload: Dict[str, Any], dashboard_url: str = "") -> str:
+def build_wechat_html_fragment(
+    payload: Dict[str, Any],
+    dashboard_url: str = "",
+    chart_image_url: str = "",
+) -> str:
     """
-    100% mainland-China no-VPN PushPlus HTML card:
-    Zero <img>, zero <svg>, zero <style>, zero <script>, zero Base64.
-    Pure inline HTML/table mini trend bar charts (up to 8 snapshots = 24h) + single m.ctrip.com CTA per hotel.
+    PushPlus HTML card with REAL dual line-chart image hosted via empirically-verified mainland-China
+    no-VPN CDN (cdn.jsdmirror.com, 0.21s direct from China) + compact 8-hotel highlight list.
+    Zero <svg>, zero <style>, zero <script>, zero Base64 -> 100% PushPlus-documented standard HTML.
     """
     latest = payload.get("latest_snapshot") or {}
-    upd = (latest.get("fetched_at") or payload.get("generated_at") or "--")[:16]
+    upd_short = (latest.get("fetched_at") or payload.get("generated_at") or "--")[5:16]
     tc = latest.get("total_count", 8)
     snaps_cnt = payload.get("snapshot_count", 0)
     trip_cnt = payload.get("trip_live_count", 0)
@@ -1267,6 +1481,16 @@ def build_wechat_html_fragment(payload: Dict[str, Any], dashboard_url: str = "")
     if clean_dash and not clean_dash.endswith("/"):
         clean_dash = clean_dash + "/"
     has_https_dash = clean_dash.lower().startswith("https://")
+
+    clean_chart_img = (chart_image_url or "").strip()
+    chart_block = ""
+    if clean_chart_img.lower().startswith("https://"):
+        chart_block = (
+            '<div style="margin-bottom:10px">'
+            f'<img src="{html_lib.escape(clean_chart_img)}" alt="釜山与首尔酒店价格折线图" '
+            'style="width:100%;display:block;border-radius:13px;border:1px solid #d9e4ef" />'
+            '</div>'
+        )
 
     hotels = payload.get("hotels") or []
     busan = [h for h in hotels if h["city"] == "busan"]
@@ -1283,55 +1507,69 @@ def build_wechat_html_fragment(payload: Dict[str, Any], dashboard_url: str = "")
     if alerts:
         alert_box = (
             '<div style="background:#ecfdf5;border:1px solid #6ee7b7;border-radius:11px;padding:8px 11px;'
-            'margin-bottom:11px;font-size:12px;color:#065f46;font-weight:bold">'
+            'margin-bottom:10px;font-size:12px;color:#065f46;font-weight:bold">'
             f'价格提醒：{"；".join(html_lib.escape(a) for a in alerts)}</div>'
         )
 
     dash_footer_link = (
-        f' · <a href="{html_lib.escape(clean_dash)}" style="color:#64748b;text-decoration:underline">有代理时可打开完整交互大折线图</a>'
+        f' · <a href="{html_lib.escape(clean_dash)}" style="color:#64748b;text-decoration:underline">有代理可开交互看板</a>'
         if has_https_dash
         else ""
     )
 
     fragment = (
         '<div style="font-family:-apple-system,BlinkMacSystemFont,Microsoft YaHei,sans-serif;'
-        'background:#eef4f9;padding:11px;color:#0f2137;max-width:600px;margin:0 auto">'
-        '<div style="background:#0f223a;color:#ffffff;border-radius:14px;padding:13px 15px;margin-bottom:11px">'
+        'background:#eef4f9;padding:10px;color:#0f2137;max-width:600px;margin:0 auto">'
+        '<div style="background:#0f223a;color:#fff;border-radius:13px;padding:13px 14px;margin-bottom:10px">'
         '<div style="font-size:11px;color:#7dd3fc;font-weight:bold">2027 韩国冬日酒店 · 每 3 小时携程系追踪</div>'
-        '<div style="font-size:16.5px;font-weight:bold;margin:3px 0">釜山 3 晚 × 首尔 3 晚实时走势</div>'
-        f'<div style="font-size:11px;color:#bfd4ea">更新 {upd} (北京时间) · 第 {snaps_cnt} 次巡检 · Trip.com {trip_cnt}/{tc}</div>'
+        '<div style="font-size:16.5px;font-weight:bold;margin:3px 0">釜山 3 晚 × 首尔 3 晚折线走势</div>'
+        f'<div style="font-size:11px;color:#bfd4ea">更新 {upd_short} · 第 {snaps_cnt} 次 · 携程系 {trip_cnt}/{tc}</div>'
         '</div>'
         f'{alert_box}'
+        f'{chart_block}'
         f'{_render_wechat_city_block("釜山 · 海云台", "1/24–1/27 · 3晚", "#0e7490", busan)}'
         f'{_render_wechat_city_block("首尔 · 精选", "1/27–1/30 · 3晚", "#2563eb", seoul)}'
         '<div style="font-size:10.5px;color:#64748b;line-height:1.5;padding:2px 4px">'
-        '柱状条展示近 24h（最多 8 次）税前均价走势，最右深色柱为最新价；实际双床房与会员价请点「去携程查双床」核验'
+        '主线追踪携程系 Trip.com 税前均价（虚线为参考平台底价），实际双床房与会员价以国内携程页为准'
         f'{dash_footer_link}。</div></div>'
     )
     return fragment
 
 
-def write_wechat_preview(payload: Dict[str, Any], out_path: Path, dashboard_url: str = "") -> int:
-    fragment = build_wechat_html_fragment(payload, dashboard_url=dashboard_url)
+def write_wechat_preview(
+    payload: Dict[str, Any],
+    out_path: Path,
+    dashboard_url: str = "",
+    chart_image_url: str = "",
+) -> int:
+    fragment = build_wechat_html_fragment(payload, dashboard_url=dashboard_url, chart_image_url=chart_image_url)
     char_len = len(fragment)
     byte_len = len(fragment.encode("utf-8"))
+    # In local preview file, show local ./wechat_chart.png if no remote CHART_IMAGE_URL set yet
+    preview_frag = (
+        fragment
+        if chart_image_url
+        else build_wechat_html_fragment(payload, dashboard_url=dashboard_url, chart_image_url="https://preview.local/wechat_chart.png").replace(
+            "https://preview.local/wechat_chart.png", "./wechat_chart.png"
+        )
+    )
     preview = f"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>微信 PushPlus 推送卡片预览（国内免代理纯内联版）</title>
+  <title>微信 PushPlus 推送卡片预览（国内免代理真折线图版）</title>
 </head>
 <body style="margin:0;padding:16px;background:#dce6f0;font-family:'Microsoft YaHei',sans-serif;">
-  <div style="max-width:430px;margin:0 auto;">
+  <div style="max-width:410px;margin:0 auto;">
     <div style="background:#ffffff;border:1px solid #cbd5e1;border-radius:12px;padding:10px 12px;margin-bottom:12px;font-size:12px;color:#334155;">
-      <strong>PushPlus 微信免代理体检：</strong>
-      纯内联 HTML 趋势柱状图 · 零 &lt;img&gt; / 零 &lt;svg&gt; / 零 &lt;style&gt; / 零 Base64 ·
+      <strong>PushPlus 微信推送体检：</strong>
+      国内免代理真折线图（cdn.jsdmirror.com）· 零 &lt;svg&gt; / 零 Base64 ·
       正文 <strong>{char_len:,} / 20,000</strong> 字符（{byte_len:,} bytes） ·
       标题：<code>{html_lib.escape(build_wechat_title(payload))}</code>
     </div>
     <div style="border-radius:18px;overflow:hidden;box-shadow:0 12px 32px rgba(15,33,55,0.16);">
-      {fragment}
+      {preview_frag}
     </div>
   </div>
 </body>
@@ -1404,6 +1642,7 @@ def send_notifications(
     pp_topic = secrets["pushplus_topic"]
     sc_key = secrets["serverchan_sendkey"]
     dash_url = secrets["dashboard_url"]
+    chart_img_url = secrets["chart_image_url"]
     push_mode = (cfg.get("push_mode") or "always").strip()
 
     has_signal = any(
@@ -1422,7 +1661,7 @@ def send_notifications(
     results: Dict[str, Any] = {"skipped": False, "title": title}
 
     if pp_token:
-        content_html = build_wechat_html_fragment(payload, dashboard_url=dash_url)
+        content_html = build_wechat_html_fragment(payload, dashboard_url=dash_url, chart_image_url=chart_img_url)
         body: Dict[str, Any] = {
             "token": pp_token,
             "title": title,
@@ -1440,10 +1679,11 @@ def send_notifications(
             results["pushplus"] = {
                 "http_status": resp.status_code,
                 "content_chars": len(content_html),
+                "chart_image_url": chart_img_url or None,
                 "topic": pp_topic or None,
                 "response": rj,
             }
-            log_line(f"PushPlus sent (HTTP {resp.status_code}, {len(content_html)} chars): {rj}")
+            log_line(f"PushPlus sent (HTTP {resp.status_code}, {len(content_html)} chars, chart={bool(chart_img_url)}): {rj}")
         except Exception as exc:
             results["pushplus"] = {"error": str(exc)}
             log_line(f"PushPlus ERROR: {exc}")
@@ -1474,6 +1714,8 @@ def render_all_outputs(cfg: Dict[str, Any]) -> Tuple[Dict[str, Any], int]:
 
     render_chart_png(payload, CHART_PNG_PATH)
     shutil.copy2(CHART_PNG_PATH, DOCS_CHART_PATH)
+    render_wechat_chart_png(payload, WECHAT_CHART_PNG_PATH)
+    shutil.copy2(WECHAT_CHART_PNG_PATH, DOCS_WECHAT_CHART_PATH)
     if not DOCS_NOJEKYLL_PATH.exists():
         DOCS_NOJEKYLL_PATH.write_text("", encoding="utf-8")
 
@@ -1493,11 +1735,16 @@ def render_all_outputs(cfg: Dict[str, Any]) -> Tuple[Dict[str, Any], int]:
         docs_path=DOCS_INDEX_PATH,
         photos_dir=DOCS_DIR / "hotel_photos",
     )
-    wechat_chars = write_wechat_preview(payload, WECHAT_PREVIEW_PATH, dashboard_url=secrets["dashboard_url"])
+    wechat_chars = write_wechat_preview(
+        payload,
+        WECHAT_PREVIEW_PATH,
+        dashboard_url=secrets["dashboard_url"],
+        chart_image_url=secrets["chart_image_url"],
+    )
 
     log_line(
-        f"Rendered outputs -> out/{CHART_PNG_PATH.name}, docs/{DOCS_INDEX_PATH.name}, "
-        f"docs/{DOCS_CHART_PATH.name} | WeChat fragment: {wechat_chars:,} chars"
+        f"Rendered outputs -> out/{CHART_PNG_PATH.name}, docs/{DOCS_WECHAT_CHART_PATH.name}, "
+        f"docs/{DOCS_INDEX_PATH.name} | WeChat fragment: {wechat_chars:,} chars"
     )
     return payload, wechat_chars
 

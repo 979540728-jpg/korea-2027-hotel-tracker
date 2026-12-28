@@ -51,7 +51,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add prices.db docs/index.html docs/latest_chart.png docs/.nojekyll out/latest_chart.png out/hotel_price_dashboard.html out/wechat_card_preview.html
+          git add prices.db docs/index.html docs/latest_chart.png docs/wechat_chart.png docs/.nojekyll out/latest_chart.png out/wechat_chart.png out/hotel_price_dashboard.html out/wechat_card_preview.html
           if git diff --cached --quiet; then
             echo "No price/artifact changes to commit."
           else
@@ -60,6 +60,33 @@ jobs:
             git pull --rebase origin main || true
             git push origin HEAD:main
           fi
+          echo "CHART_SHA=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
+
+      - name: Warm China-accessible CDN cache for WeChat line-chart PNG
+        run: |
+          REPO="${{ github.repository }}"
+          SHA="${CHART_SHA}"
+          PRIMARY_URL="https://cdn.jsdmirror.com/gh/${REPO}@${SHA}/docs/wechat_chart.png"
+          FALLBACK_URL="https://gcore.jsdelivr.net/gh/${REPO}@${SHA}/docs/wechat_chart.png"
+          CHOSEN=""
+          for i in 1 2 3 4; do
+            CODE=$(curl -s -o /dev/null -w "%{http_code}" --max-time 12 "$PRIMARY_URL" || echo "000")
+            echo "Warm cdn.jsdmirror.com attempt $i -> HTTP $CODE"
+            if [ "$CODE" = "200" ]; then
+              CHOSEN="$PRIMARY_URL"
+              break
+            fi
+            sleep 3
+          done
+          if [ -z "$CHOSEN" ]; then
+            CODE2=$(curl -s -o /dev/null -w "%{http_code}" --max-time 12 "$FALLBACK_URL" || echo "000")
+            echo "Fallback gcore.jsdelivr.net -> HTTP $CODE2"
+            if [ "$CODE2" = "200" ]; then
+              CHOSEN="$FALLBACK_URL"
+            fi
+          fi
+          echo "CHART_IMAGE_URL=${CHOSEN}" >> "$GITHUB_ENV"
+          echo "Resolved CHART_IMAGE_URL=${CHOSEN}"
 
       - name: Send WeChat PushPlus / ServerChan notification
         env:
@@ -67,5 +94,6 @@ jobs:
           PUSHPLUS_TOPIC: ${{ secrets.PUSHPLUS_TOPIC }}
           SERVERCHAN_SENDKEY: ${{ secrets.SERVERCHAN_SENDKEY }}
           DASHBOARD_URL: ${{ secrets.DASHBOARD_URL }}
+          CHART_IMAGE_URL: ${{ env.CHART_IMAGE_URL }}
           FORCE_PUSH: ${{ github.event_name == 'workflow_dispatch' && inputs.force_push == true }}
         run: python fetch_prices.py --push-only

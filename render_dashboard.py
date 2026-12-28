@@ -1044,7 +1044,12 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
     }}
 
     function niceTicks(minV, maxV, count) {{
-      if (maxV <= minV) {{ minV = Math.max(0, minV - 100); maxV = maxV + 100; }}
+      const minSpan = STATE.priceMode === 'total3n' ? 240 : 80;
+      if ((maxV - minV) < minSpan) {{
+        const mid = (minV + maxV) / 2;
+        minV = Math.max(0, mid - minSpan / 2);
+        maxV = minV + minSpan;
+      }}
       const rawStep = (maxV - minV) / Math.max(2, count);
       const mag = Math.pow(10, Math.floor(Math.log10(rawStep)));
       const norm = rawStep / mag;
