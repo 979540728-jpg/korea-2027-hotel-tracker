@@ -2,6 +2,7 @@
   "project_title": "2027 韩国冬日选房 & 携程系追价看板",
   "poll_interval_hours": 3,
   "drop_alert_cny": 40,
+  "sold_out_swap_threshold": 2,
   "push_mode": "always",
   "pushplus_token": "",
   "pushplus_topic": "",
@@ -70,7 +71,7 @@
     {
       "id": "palatium",
       "photo_file": "palatium.jpg",
-      "photo_caption": "Palatium 海云台 · 2026超新客房实拍",
+      "photo_caption": "Palatium 海云台 · 2026超新海景客房实拍",
       "name": "Palatium 海云台",
       "name_en": "Palatium Haeundae by SONO Felice",
       "city": "busan",
@@ -144,7 +145,7 @@
       "privacy_warn": false,
       "highlight_title": "35㎡ 阔气双床 + 2 号线直连 · 圣水 8 分 / 清潭 12-15 分",
       "why_pick": "2025/07 全新落成超新五星！现代封闭独立卫浴（无透明卧室鱼缸墙），Deluxe Twin 高达 35㎡ 摊两只冬箱游刃有余；2 号线九宜直连，打车圣水仅 8 分钟、过桥清潭酒吧仅 12–15 分钟。",
-      "twin_tradeoff": "必搜 Deluxe Twin（35㎡，入住可备注平开实门房）；周六去金浦机场打车约 40–45 分钟，较龙山/麻浦稍远。",
+      "twin_tradeoff": "必搜 Deluxe Twin（35㎡，入住可备注平开实门房）；周六去金浦机场打车约 40–45 分钟，较汝矣岛/麻浦稍远。",
       "wechat_tagline": "35㎡阔气双床+2号线直连 · 打车圣水8分/清潭12-15分",
       "twin_booking_urls": {
         "ctrip_mobile": "https://m.ctrip.com/webapp/hotels/detail?hotelid=129372227&atime=20270127&days=3&checkin=2027-01-27&checkout=2027-01-30&adult=2&crn=1&filterId=4%7C2",
@@ -154,7 +155,7 @@
     {
       "id": "roynet_mapo",
       "photo_file": "roynet_mapo.jpg",
-      "photo_caption": "麻浦大和鲁内 · Standard/Deluxe Twin 实拍",
+      "photo_caption": "麻浦大和鲁内 · Standard Twin 实拍",
       "name": "麻浦大和鲁内",
       "name_en": "Roynet Hotel Seoul Mapo",
       "city": "seoul",
@@ -208,32 +209,161 @@
       }
     },
     {
-      "id": "rokaus",
-      "photo_file": "rokaus.jpg",
-      "photo_caption": "龙山 ROKAUS · Family Twin 实拍",
-      "name": "龙山 ROKAUS",
-      "name_en": "Nine Tree Premier ROKAUS",
+      "id": "fairmont_seoul",
+      "photo_file": "fairmont_seoul.jpg",
+      "photo_caption": "首尔费尔蒙大使 · 41㎡ Fairmont Twin 实拍",
+      "name": "首尔费尔蒙大使",
+      "name_en": "Fairmont Ambassador Seoul",
       "city": "seoul",
       "city_cn": "首尔 · 精选",
-      "hotel_key": "g294197-d25296583",
+      "hotel_key": "g294197-d22957164",
       "chk_in": "2027-01-27",
       "chk_out": "2027-01-30",
       "nights": 3,
-      "tax_rate": 1.10,
-      "tax_label": "+10% 税",
+      "tax_rate": 1.21,
+      "tax_label": "+21% 税费",
       "color": "#059669",
-      "target_price_cny": 900,
-      "privacy_badge": "2023/04超新 · ⚠️ 内卫磨砂玻璃门",
-      "wechat_privacy": "2023超新 · ⚠️内卫磨砂门",
-      "privacy_warn": true,
-      "highlight_title": "下 KTX 极近 / 步 5 分 APMA / 金浦 25 分动线全能",
-      "why_pick": "2023/04 超新酒店，龙山居中动线零短板：下 KTX 极近、步 5 分钟到 APMA 美术馆、打车清潭 15 分钟、周六去金浦机场仅 25 分钟，价格亲民。",
-      "twin_tradeoff": "⚠️ 隐私提醒：卧室侧为实体隔断+木门（非透明鱼缸壁），但内卫淋浴/马桶隔间用磨砂玻璃门且缺挂钩；推荐 Family Twin（25–28㎡，1大1小），7F 泳池另付 1.5 万韩元/次。",
-      "wechat_tagline": "下KTX极近/步5分APMA/金浦25分（卧室侧实墙、内卫磨砂门）",
+      "target_price_cny": 1800,
+      "privacy_badge": "2021新五星 · 卧室实木大墙门全封",
+      "wechat_privacy": "2021新五星 · 卧室实墙全封",
+      "privacy_warn": false,
+      "highlight_title": "41㎡ 巨宽双床 + 楼下现代百货 + 打车金浦 18 分",
+      "why_pick": "顶替已售罄普通双床的龙山 ROKAUS！2021/02 新五星，卧室端整面实木推拉大墙门完全封闭零透视；41㎡ 首尔 4 强最大双床、楼下直连 The Hyundai Seoul 现代百货，周六去金浦仅 18 分钟。",
+      "twin_tradeoff": "必搜 Fairmont Twin / Deluxe Twin（41㎡）；注意浴室内部淋浴与马桶共用一扇磨砂推拉门；含 +21% 税费价格偏高，适合盯降价。",
+      "wechat_tagline": "41㎡巨宽双床+楼下现代百货+打车金浦18分（卧室实墙全封）",
       "twin_booking_urls": {
-        "ctrip_mobile": "https://m.ctrip.com/webapp/hotels/detail?hotelid=103945877&atime=20270127&days=3&checkin=2027-01-27&checkout=2027-01-30&adult=2&crn=1&filterId=4%7C2",
-        "ctrip_pc": "https://hotels.ctrip.com/hotels/detail/?hotelId=103945877&checkIn=2027-01-27&checkOut=2027-01-30&adult=2&crn=1&filterId=4%7C2"
+        "ctrip_mobile": "https://m.ctrip.com/webapp/hotels/detail?hotelid=68168684&atime=20270127&days=3&checkin=2027-01-27&checkout=2027-01-30&adult=2&crn=1&filterId=4%7C2",
+        "ctrip_pc": "https://hotels.ctrip.com/hotels/detail/?hotelId=68168684&checkIn=2027-01-27&checkOut=2027-01-30&adult=2&crn=1&filterId=4%7C2"
       }
+    }
+  ],
+  "backup_hotels": {
+    "busan": [
+      {
+        "id": "signiel_busan",
+        "photo_file": "signiel_busan.jpg",
+        "photo_caption": "釜山喜格尼尔 · Grand Deluxe Twin 实拍",
+        "name": "釜山喜格尼尔",
+        "name_en": "Signiel Busan",
+        "city": "busan",
+        "city_cn": "釜山 · 海云台",
+        "hotel_key": "g297884-d20462150",
+        "chk_in": "2027-01-24",
+        "chk_out": "2027-01-27",
+        "nights": 3,
+        "tax_rate": 1.21,
+        "tax_label": "+21% 税费",
+        "color": "#0F766E",
+        "target_price_cny": 1450,
+        "privacy_badge": "2020六星 · ⚠️ 部分玻璃带电动帘",
+        "wechat_privacy": "2020六星 · ⚠️玻璃带电动帘",
+        "privacy_warn": true,
+        "highlight_title": "LCT 同栋直通 Club D 温泉 + 40–50㎡ 奢阔双床",
+        "why_pick": "2020/06 开业海云台六星地标，LCT 同栋直通 Club D Oasis 温泉，Grand Deluxe Twin 高达 40–50㎡ + 戴森 + Diptyque，1 月平日罕见捡漏价。",
+        "twin_tradeoff": "⚠️ 隐私提醒：大理石三分离卫浴，但部分海景双床浴室带玻璃视窗+电动遮光帘（须拉帘）；含 +21% 税费。",
+        "wechat_tagline": "LCT同栋直通Club D温泉+40㎡+双床（部分浴室带电动帘）",
+        "twin_booking_urls": {
+          "ctrip_mobile": "https://m.ctrip.com/webapp/hotels/detail?hotelid=61927965&atime=20270124&days=3&checkin=2027-01-24&checkout=2027-01-27&adult=2&crn=1&filterId=4%7C2",
+          "ctrip_pc": "https://hotels.ctrip.com/hotels/detail/?hotelId=61927965&checkIn=2027-01-24&checkOut=2027-01-27&adult=2&crn=1&filterId=4%7C2"
+        }
+      },
+      {
+        "id": "ananti_village",
+        "photo_file": "ananti_village.jpg",
+        "photo_caption": "釜山安纳蒂村落 · Suite Twin 实拍",
+        "name": "釜山安纳蒂村落",
+        "name_en": "Ananti at Busan Village",
+        "city": "busan",
+        "city_cn": "釜山 · 东海岸",
+        "hotel_key": "g297884-d26668822",
+        "chk_in": "2027-01-24",
+        "chk_out": "2027-01-27",
+        "nights": 3,
+        "tax_rate": 1.10,
+        "tax_label": "+10% 税",
+        "color": "#4F46E5",
+        "target_price_cny": 1500,
+        "privacy_badge": "2023/07超新 · 实墙分区独立卫浴",
+        "wechat_privacy": "2023超新 · 实墙分区卫浴",
+        "privacy_warn": false,
+        "highlight_title": "50–70㎡ 套房级大双床 · 近机张雪蟹与海云台",
+        "why_pick": "2023/07 全新开业东海岸设计度假村，实墙分区独立马桶与淋浴间 + 双台盆深泡浴缸；Cabin / Suite Twin 达 50–70㎡，打车机张雪蟹仅 10 分钟、海云台 15 分钟。",
+        "twin_tradeoff": "必搜 Cabin / Suite Twin；地处奥西利亚东海岸，去海云台沙滩需打车约 15 分钟。",
+        "wechat_tagline": "2023超新东海岸度假村 · 50㎡+实墙大浴室近机张雪蟹",
+        "twin_booking_urls": {
+          "ctrip_mobile": "https://m.ctrip.com/webapp/hotels/detail?hotelid=113752161&atime=20270124&days=3&checkin=2027-01-24&checkout=2027-01-27&adult=2&crn=1&filterId=4%7C2",
+          "ctrip_pc": "https://hotels.ctrip.com/hotels/detail/?hotelId=113752161&checkIn=2027-01-24&checkOut=2027-01-27&adult=2&crn=1&filterId=4%7C2"
+        }
+      }
+    ],
+    "seoul": [
+      {
+        "id": "four_points_myeongdong",
+        "photo_file": "four_points_myeongdong.jpg",
+        "photo_caption": "明洞朝鲜福朋喜来登 · Premier Twin 实拍",
+        "name": "明洞朝鲜福朋喜来登",
+        "name_en": "Four Points by Sheraton Josun, Seoul Myeongdong",
+        "city": "seoul",
+        "city_cn": "首尔 · 精选",
+        "hotel_key": "g294197-d21225158",
+        "chk_in": "2027-01-27",
+        "chk_out": "2027-01-30",
+        "nights": 3,
+        "tax_rate": 1.10,
+        "tax_label": "+10% 税",
+        "color": "#0F766E",
+        "target_price_cny": 820,
+        "privacy_badge": "2020/10新装 · 实墙封闭卫浴",
+        "wechat_privacy": "2020新装 · 实墙封闭卫浴",
+        "privacy_warn": false,
+        "highlight_title": "乙支路 3 街 2/3 号线换乘神器 · 性价比极稳",
+        "why_pick": "2020/10 全新开业，传统实墙 + 不透明/磨砂封闭卫浴无鱼缸玻璃；步行乙支路 3 街地铁仅 1 分钟，2/3 号线直达圣水、新沙与清溪川，预算亲民。",
+        "twin_tradeoff": "基础 Superior Twin 仅 23㎡ 偏窄，强烈建议优先搜 Premier Twin（约 26–28㎡ 高楼层）；无泳池。",
+        "wechat_tagline": "乙支路3街2/3号线直达圣水新沙 · 实墙封闭卫浴性价比极稳",
+        "twin_booking_urls": {
+          "ctrip_mobile": "https://m.ctrip.com/webapp/hotels/detail?hotelid=67428348&atime=20270127&days=3&checkin=2027-01-27&checkout=2027-01-30&adult=2&crn=1&filterId=4%7C2",
+          "ctrip_pc": "https://hotels.ctrip.com/hotels/detail/?hotelId=67428348&checkIn=2027-01-27&checkOut=2027-01-30&adult=2&crn=1&filterId=4%7C2"
+        }
+      },
+      {
+        "id": "sollago_myeongdong",
+        "photo_file": "sollago_myeongdong.jpg",
+        "photo_caption": "明洞索拉戈酒店 · Deluxe Twin 实拍",
+        "name": "明洞索拉戈酒店",
+        "name_en": "Sollago Myeongdong Hotel & Residence",
+        "city": "seoul",
+        "city_cn": "首尔 · 精选",
+        "hotel_key": "g294197-d26778039",
+        "chk_in": "2027-01-27",
+        "chk_out": "2027-01-30",
+        "nights": 3,
+        "tax_rate": 1.10,
+        "tax_label": "+10% 税",
+        "color": "#4F46E5",
+        "target_price_cny": 740,
+        "privacy_badge": "2023/10超新 · 100%实墙实门",
+        "wechat_privacy": "2023超新 · 100%实墙实门",
+        "privacy_warn": false,
+        "highlight_title": "26–28㎡ 配滚筒洗衣机 + 地暖 · 忠武路高性价比兜底",
+        "why_pick": "2023/10 超新开业，100% 全实体墙 + 传统实门独立卫浴零透明；Deluxe / Family Twin 26–28㎡ 自带滚筒洗衣机与冬季地暖，步行忠武路站 3–5 分钟，3/4 号线直达新沙明洞。",
+        "twin_tradeoff": "公寓式酒店定位，预订核对 Twin 床型与客房清洁频次；无泳池。",
+        "wechat_tagline": "2023超新100%实墙实门 · 26-28㎡配洗衣机地暖近明洞",
+        "twin_booking_urls": {
+          "ctrip_mobile": "https://m.ctrip.com/webapp/hotels/detail?hotelid=112083002&atime=20270127&days=3&checkin=2027-01-27&checkout=2027-01-30&adult=2&crn=1&filterId=4%7C2",
+          "ctrip_pc": "https://hotels.ctrip.com/hotels/detail/?hotelId=112083002&checkIn=2027-01-27&checkOut=2027-01-30&adult=2&crn=1&filterId=4%7C2"
+        }
+      }
+    ]
+  },
+  "retired_hotels": [
+    {
+      "id": "rokaus",
+      "name": "龙山 ROKAUS",
+      "name_en": "Nine Tree Premier ROKAUS",
+      "city": "seoul",
+      "hotel_key": "g294197-d25296583",
+      "retired_at": "2026-12-28 22:55:00",
+      "reason": "携程实测1/27–1/30普通双床已售罄，仅剩¥2,883套房"
     }
   ]
 }

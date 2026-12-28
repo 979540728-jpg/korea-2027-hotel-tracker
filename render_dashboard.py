@@ -244,6 +244,18 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
     }}
 
     /* Optional Single-Line Signal Strip (only rendered when drop/target triggers) */
+    .swap-strip {{
+      display: none;
+      margin-bottom: 12px;
+      background: #eef2ff;
+      border: 1px solid #a5b4fc;
+      color: #312e81;
+      border-radius: 14px;
+      padding: 11px 14px;
+      font-size: 13px;
+      font-weight: 700;
+      line-height: 1.55;
+    }}
     .signal-strip {{
       display: none;
       margin-bottom: 14px;
@@ -553,6 +565,7 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
     }}
     .delta-pill.good {{ background: var(--good-soft); color: #065f46; }}
     .delta-pill.bad {{ background: var(--bad-soft); color: #991b1b; }}
+    .delta-pill.warn {{ background: var(--warn-soft); color: #92400e; }}
     .fallback-note {{
       font-size: 11px;
       color: var(--warn);
@@ -747,6 +760,9 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
       </div>
     </div>
 
+    <!-- Auto-Swap Banner (visible when a sold-out auto-replacement occurred) -->
+    <div id="swap-strip" class="swap-strip"></div>
+
     <!-- Optional Signal Strip (only visible if drop/target alert exists) -->
     <div id="signal-strip" class="signal-strip"></div>
 
@@ -756,8 +772,11 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
     <!-- Editorial Hotel Cards -->
     <section id="hotels-container"></section>
 
+    <!-- Reserve Backup Pool Note -->
+    <div id="reserve-note" class="footnote" style="margin-top:22px;color:var(--ink-2);font-weight:600;"></div>
+
     <!-- Sleek 1-Line Footnote -->
-    <footer class="footnote">
+    <footer class="footnote" style="margin-top:8px;">
       折线主线追踪携程系 Trip.com 实时税前均价（虚线为暂缺 Trip.com 酒店的参考平台底价，淡横虚线为目标价），实际双床房型与会员券后价以国内携程页为准 · GitHub Actions 每 3 小时自动巡检
     </footer>
   </div>
@@ -1041,10 +1060,24 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
       document.getElementById('stat-updated').textContent = latest.fetched_at ? latest.fetched_at.slice(5, 16) : '--';
       document.getElementById('stat-snaps').textContent = (DATA.snapshot_count || 0) + ' 次';
 
+      const swaps = DATA.recent_swaps || [];
+      const swapStrip = document.getElementById('swap-strip');
+      if (swaps.length) {{
+        swapStrip.innerHTML = swaps.map(sw => {{
+          const pTxt = sw.new_primary_rate != null ? (' ' + fmtCny(sw.new_primary_rate) + '/晚') : '';
+          return `<div>🔄 满房自动替换：原「${{esc(sw.old_hotel_name)}}」${{esc(sw.reason || '连续2轮无房已自动替换')}}，已自动替补「${{esc(sw.new_hotel_name)}}」${{pTxt}}</div>`;
+        }}).join('');
+        swapStrip.style.display = 'block';
+      }} else {{
+        swapStrip.style.display = 'none';
+      }}
+
       const signals = [];
       (DATA.hotels || []).forEach(h => {{
         const pr = h.primary_rate != null ? h.primary_rate : h.min_rate;
-        if (h.is_drop_alert && h.prev_delta != null) {{
+        if (h.sold_out_badge) {{
+          signals.push(`${{h.name}} ${{h.sold_out_badge}}`);
+        }} else if (h.is_drop_alert && h.prev_delta != null) {{
           signals.push(`${{h.name}} 较上次降 ¥${{Math.abs(Math.round(h.prev_delta))}}/晚${{h.is_target_hit ? '（已达目标价）' : ''}}`);
         }} else if (h.is_target_hit && pr != null) {{
           signals.push(`${{h.name}} 现价 ${{fmtCny(transformVal(pr, h))}} 已达目标价`);
@@ -1052,10 +1085,26 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
       }});
       const strip = document.getElementById('signal-strip');
       if (signals.length) {{
-        strip.textContent = '价格提醒：' + signals.join(' · ');
+        strip.textContent = '价格与房态提醒：' + signals.join(' · ');
         strip.style.display = 'block';
       }} else {{
         strip.style.display = 'none';
+      }}
+
+      const bs = DATA.backup_summary || {{}};
+      const resEl = document.getElementById('reserve-note');
+      if (resEl) {{
+        const bc = bs.busan_count || 0;
+        const sc = bs.seoul_count || 0;
+        const th = bs.threshold || 2;
+        if (bc > 0 || sc > 0) {{
+          const bList = (bs.busan_names || []).join(' / ');
+          const sList = (bs.seoul_names || []).join(' / ');
+          resEl.textContent = `备选替补池：釜山 ${{bc}} 家${{bList ? '（' + bList + '）' : ''}} · 首尔 ${{sc}} 家${{sList ? '（' + sList + '）' : ''}}，任一酒店连续 ${{th}} 轮无房自动顶上`;
+          resEl.style.display = 'block';
+        }} else {{
+          resEl.style.display = 'none';
+        }}
       }}
     }}
 
@@ -1295,15 +1344,20 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
         : `3 晚含税约 ${{fmtCny(h.est_3n_total)}}`;
 
       const flags = [];
-      const d = h.prev_delta != null ? Math.round(h.prev_delta) : 0;
-      if (d < 0 && h.is_target_hit) {{
-        flags.push(`<span class="delta-pill good">降 ¥${{Math.abs(d)}} · 达标</span>`);
-      }} else if (d < 0) {{
-        flags.push(`<span class="delta-pill good">降 ¥${{Math.abs(d)}}</span>`);
-      }} else if (d > 0) {{
-        flags.push(`<span class="delta-pill bad">涨 ¥${{d}}</span>`);
-      }} else if (h.is_target_hit) {{
-        flags.push(`<span class="delta-pill good">达目标价</span>`);
+      if (h.sold_out_badge) {{
+        const cls = h.sold_out_status === 'exhausted' ? 'bad' : 'warn';
+        flags.push(`<span class="delta-pill ${{cls}}">${{esc(h.sold_out_badge)}}</span>`);
+      }} else {{
+        const d = h.prev_delta != null ? Math.round(h.prev_delta) : 0;
+        if (d < 0 && h.is_target_hit) {{
+          flags.push(`<span class="delta-pill good">降 ¥${{Math.abs(d)}} · 达标</span>`);
+        }} else if (d < 0) {{
+          flags.push(`<span class="delta-pill good">降 ¥${{Math.abs(d)}}</span>`);
+        }} else if (d > 0) {{
+          flags.push(`<span class="delta-pill bad">涨 ¥${{d}}</span>`);
+        }} else if (h.is_target_hit) {{
+          flags.push(`<span class="delta-pill good">达目标价</span>`);
+        }}
       }}
 
       if (!h.primary_is_trip && h.primary_source) {{

@@ -47,11 +47,11 @@ jobs:
           DASHBOARD_URL: ${{ secrets.DASHBOARD_URL }}
         run: python fetch_prices.py --no-push
 
-      - name: Commit and push updated DB, charts, and GitHub Pages docs
+      - name: Commit and push updated config, DB, charts, and GitHub Pages docs
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add prices.db docs/index.html docs/latest_chart.png docs/wechat_chart.png docs/.nojekyll out/latest_chart.png out/wechat_chart.png out/hotel_price_dashboard.html out/wechat_card_preview.html
+          git add config.json prices.db docs/index.html docs/latest_chart.png docs/wechat_chart.png docs/.nojekyll out/latest_chart.png out/wechat_chart.png out/hotel_price_dashboard.html out/wechat_card_preview.html
           if git diff --cached --quiet; then
             echo "No price/artifact changes to commit."
           else
@@ -96,4 +96,5 @@ jobs:
           DASHBOARD_URL: ${{ secrets.DASHBOARD_URL }}
           CHART_IMAGE_URL: ${{ env.CHART_IMAGE_URL }}
           FORCE_PUSH: ${{ github.event_name == 'workflow_dispatch' && inputs.force_push == true }}
+          PUSH_MODE_OVERRIDE: ${{ github.event_name == 'workflow_dispatch' && inputs.force_push == false && 'fresh_signal_only' || '' }}
         run: python fetch_prices.py --push-only

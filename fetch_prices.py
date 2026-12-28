@@ -140,6 +140,31 @@ def init_db(conn: sqlite3.Connection) -> None:
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_snapshots_ts ON snapshots(fetched_ts)"
     )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS hotel_state (
+            hotel_id TEXT PRIMARY KEY,
+            sold_out_streak INTEGER NOT NULL DEFAULT 0,
+            last_seen_ts TEXT DEFAULT ''
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS swap_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            snapshot_id INTEGER NOT NULL,
+            swapped_at TEXT NOT NULL,
+            city TEXT NOT NULL,
+            old_hotel_id TEXT NOT NULL,
+            old_hotel_name TEXT NOT NULL,
+            new_hotel_id TEXT NOT NULL,
+            new_hotel_name TEXT NOT NULL,
+            new_primary_rate REAL,
+            reason TEXT NOT NULL
+        )
+        """
+    )
     conn.commit()
 
 
@@ -225,11 +250,21 @@ def fetch_hotel_live(session: requests.Session, hotel: Dict[str, Any]) -> Dict[s
     }
 
 
-def poll_and_store(cfg: Dict[str, Any], note: str = "") -> Tuple[int, int, int]:
+def poll_and_store(
+    cfg: Dict[str, Any],
+    note: str = "",
+    fetcher=None,
+) -> Tuple[int, int, int, List[Dict[str, Any]]]:
+    """
+    Poll all active hotels, update anti-flap sold_out_streak in hotel_state,
+    and automatically promote a live same-city backup hotel when streak >= sold_out_swap_threshold
+    (guarded by overall API health: >=4 hotels returned valid rates in this poll).
+    """
     hotels = cfg.get("hotels") or []
     dt = now_shanghai()
     fetched_at = dt.strftime("%Y-%m-%d %H:%M:%S")
     fetched_ts = int(dt.timestamp())
+    swap_threshold = max(1, int(cfg.get("sold_out_swap_threshold") or 2))
 
     session = requests.Session()
     session.headers.update(
@@ -238,11 +273,12 @@ def poll_and_store(cfg: Dict[str, Any], note: str = "") -> Tuple[int, int, int]:
             "Accept": "application/json",
         }
     )
+    fetch_fn = fetcher or fetch_hotel_live
 
     results: List[Tuple[Dict[str, Any], Dict[str, Any]]] = []
     success_count = 0
     for idx, h in enumerate(hotels):
-        res = fetch_hotel_live(session, h)
+        res = fetch_fn(session, h)
         if res["ok"]:
             success_count += 1
             log_line(
@@ -251,19 +287,141 @@ def poll_and_store(cfg: Dict[str, Any], note: str = "") -> Tuple[int, int, int]:
             )
         else:
             log_line(
-                f"  [{idx + 1}/{len(hotels)}] {h['name']} -> FAILED ({res['status_code']}): {res['error_msg']}"
+                f"  [{idx + 1}/{len(hotels)}] {h['name']} -> EMPTY/FAIL ({res['status_code']}): {res['error_msg']}"
             )
         results.append((h, res))
-        if idx < len(hotels) - 1:
+        if fetcher is None and idx < len(hotels) - 1:
             time.sleep(0.35)
 
+    # Anti-flap API health guard: only count empty HTTP 200 responses as sold-out if >=4 other hotels succeeded
+    api_healthy = success_count >= 4
+    swaps_performed: List[Dict[str, Any]] = []
+    cfg_dirty = False
+
     conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
     try:
         init_db(conn)
         cur = conn.cursor()
+
+        # Load prior sold_out_streak map
+        prior_streaks = {
+            r["hotel_id"]: int(r["sold_out_streak"])
+            for r in cur.execute("SELECT hotel_id, sold_out_streak FROM hotel_state").fetchall()
+        }
+
+        for idx, (h, res) in enumerate(list(results)):
+            hid = h["id"]
+            if res["ok"]:
+                cur.execute(
+                    """
+                    INSERT INTO hotel_state(hotel_id, sold_out_streak, last_seen_ts)
+                    VALUES (?, 0, ?)
+                    ON CONFLICT(hotel_id) DO UPDATE SET sold_out_streak=0, last_seen_ts=excluded.last_seen_ts
+                    """,
+                    (hid, fetched_at),
+                )
+                continue
+
+            is_true_empty_200 = api_healthy and (res.get("status_code") == 200) and (int(res.get("ota_count") or 0) == 0)
+            if not is_true_empty_200:
+                # Transient HTTP/network outage or API-wide issue: never increment sold-out streak!
+                continue
+
+            new_streak = prior_streaks.get(hid, 0) + 1
+            log_line(f"  [SOLD-OUT CHECK] {h['name']} empty HTTP 200 -> streak {new_streak}/{swap_threshold}")
+
+            if new_streak < swap_threshold:
+                cur.execute(
+                    """
+                    INSERT INTO hotel_state(hotel_id, sold_out_streak, last_seen_ts)
+                    VALUES (?, ?, '')
+                    ON CONFLICT(hotel_id) DO UPDATE SET sold_out_streak=excluded.sold_out_streak
+                    """,
+                    (hid, new_streak),
+                )
+                continue
+
+            # Streak >= threshold: probe same-city backup_hotels in priority order!
+            city = h["city"]
+            backups_map = cfg.setdefault("backup_hotels", {"busan": [], "seoul": []})
+            city_backups = backups_map.setdefault(city, [])
+            promoted = None
+            promoted_res = None
+            promoted_idx = None
+
+            for b_idx, cand in enumerate(city_backups):
+                log_line(f"  [BACKUP PROBE] Testing {city} backup '{cand['name']}' ({cand['hotel_key']})...")
+                c_res = fetch_fn(session, cand)
+                if c_res["ok"]:
+                    promoted = cand
+                    promoted_res = c_res
+                    promoted_idx = b_idx
+                    log_line(
+                        f"  [BACKUP LIVE] '{cand['name']}' available! "
+                        f"min ¥{int(round(c_res['min_rate']))} ({c_res['min_vendor']})"
+                    )
+                    break
+                else:
+                    log_line(f"  [BACKUP SKIP] '{cand['name']}' unavailable ({c_res['status_code']}): {c_res['error_msg']}")
+
+            if promoted is not None and promoted_res is not None and promoted_idx is not None:
+                reason = f"连续{swap_threshold}轮无房已自动替换"
+                retired_entry = dict(h)
+                retired_entry["retired_at"] = fetched_at
+                retired_entry["reason"] = reason
+                cfg.setdefault("retired_hotels", []).append(retired_entry)
+                cfg["hotels"][idx] = promoted
+                city_backups.pop(promoted_idx)
+                cfg_dirty = True
+
+                # Record promoted hotel's live rates in THIS snapshot!
+                results[idx] = (promoted, promoted_res)
+                success_count += 1
+
+                # Reset state for retired & promoted
+                cur.execute(
+                    """
+                    INSERT INTO hotel_state(hotel_id, sold_out_streak, last_seen_ts)
+                    VALUES (?, 0, ?)
+                    ON CONFLICT(hotel_id) DO UPDATE SET sold_out_streak=0, last_seen_ts=excluded.last_seen_ts
+                    """,
+                    (promoted["id"], fetched_at),
+                )
+                cur.execute("DELETE FROM hotel_state WHERE hotel_id = ?", (hid,))
+
+                new_pr = promoted_res["trip_rate"] if (promoted_res.get("trip_rate") or 0) > 0 else promoted_res["min_rate"]
+                swaps_performed.append(
+                    {
+                        "swapped_at": fetched_at,
+                        "city": city,
+                        "old_hotel_id": hid,
+                        "old_hotel_name": h["name"],
+                        "new_hotel_id": promoted["id"],
+                        "new_hotel_name": promoted["name"],
+                        "new_primary_rate": float(new_pr) if new_pr is not None else None,
+                        "reason": reason,
+                    }
+                )
+                log_line(f"  [AUTO-SWAP] Retired '{h['name']}' -> Promoted '{promoted['name']}' (¥{int(round(new_pr))}/晚)")
+            else:
+                # No live backup left in this city: keep hotel flagged as exhausted without crashing
+                cur.execute(
+                    """
+                    INSERT INTO hotel_state(hotel_id, sold_out_streak, last_seen_ts)
+                    VALUES (?, ?, '')
+                    ON CONFLICT(hotel_id) DO UPDATE SET sold_out_streak=excluded.sold_out_streak
+                    """,
+                    (hid, new_streak),
+                )
+                log_line(f"  [SOLD-OUT NO BACKUP] '{h['name']}' streak={new_streak} but no live {city} backup available.")
+
+        if cfg_dirty:
+            save_config(cfg)
+
         cur.execute(
             "INSERT INTO snapshots(fetched_at, fetched_ts, success_count, total_count, note) VALUES (?, ?, ?, ?, ?)",
-            (fetched_at, fetched_ts, success_count, len(hotels), note),
+            (fetched_at, fetched_ts, success_count, len(results), note),
         )
         snapshot_id = int(cur.lastrowid)
         for h, res in results:
@@ -295,11 +453,31 @@ def poll_and_store(cfg: Dict[str, Any], note: str = "") -> Tuple[int, int, int]:
                     json.dumps(res["raw_rates"], ensure_ascii=False),
                 ),
             )
+        for sw in swaps_performed:
+            cur.execute(
+                """
+                INSERT INTO swap_events(
+                    snapshot_id, swapped_at, city, old_hotel_id, old_hotel_name,
+                    new_hotel_id, new_hotel_name, new_primary_rate, reason
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    snapshot_id,
+                    sw["swapped_at"],
+                    sw["city"],
+                    sw["old_hotel_id"],
+                    sw["old_hotel_name"],
+                    sw["new_hotel_id"],
+                    sw["new_hotel_name"],
+                    sw["new_primary_rate"],
+                    sw["reason"],
+                ),
+            )
         conn.commit()
     finally:
         conn.close()
 
-    return snapshot_id, success_count, len(hotels)
+    return snapshot_id, success_count, len(results), swaps_performed
 
 
 def build_state_payload(cfg: Dict[str, Any], include_secrets: bool = False) -> Dict[str, Any]:
@@ -332,8 +510,46 @@ def build_state_payload(cfg: Dict[str, Any], include_secrets: bool = False) -> D
             ORDER BY snapshot_id ASC
             """
         ).fetchall()
+        state_rows = conn.execute(
+            "SELECT hotel_id, sold_out_streak, last_seen_ts FROM hotel_state"
+        ).fetchall()
+        swap_rows = conn.execute(
+            """
+            SELECT id, snapshot_id, swapped_at, city, old_hotel_id, old_hotel_name,
+                   new_hotel_id, new_hotel_name, new_primary_rate, reason
+            FROM swap_events
+            ORDER BY id DESC
+            LIMIT 10
+            """
+        ).fetchall()
     finally:
         conn.close()
+
+    state_map = {
+        r["hotel_id"]: {
+            "sold_out_streak": int(r["sold_out_streak"]),
+            "last_seen_ts": r["last_seen_ts"] or "",
+        }
+        for r in state_rows
+    }
+    swap_threshold = max(1, int(cfg.get("sold_out_swap_threshold") or 2))
+    latest_snap_id = snapshots[-1]["id"] if snapshots else None
+    recent_swaps = [
+        {
+            "id": int(r["id"]),
+            "snapshot_id": int(r["snapshot_id"]),
+            "swapped_at": r["swapped_at"],
+            "city": r["city"],
+            "old_hotel_id": r["old_hotel_id"],
+            "old_hotel_name": r["old_hotel_name"],
+            "new_hotel_id": r["new_hotel_id"],
+            "new_hotel_name": r["new_hotel_name"],
+            "new_primary_rate": float(r["new_primary_rate"]) if r["new_primary_rate"] is not None else None,
+            "reason": r["reason"],
+        }
+        for r in swap_rows
+    ]
+    latest_swaps = [s for s in recent_swaps if latest_snap_id is not None and s["snapshot_id"] == latest_snap_id]
 
     by_hotel: Dict[str, List[sqlite3.Row]] = {}
     for r in rates_rows:
@@ -422,6 +638,21 @@ def build_state_payload(cfg: Dict[str, Any], include_secrets: bool = False) -> D
         )
         is_drop_alert = bool(prev_delta is not None and prev_delta <= -drop_threshold)
         is_target_hit = bool(target_price > 0 and primary_rate is not None and primary_rate <= target_price)
+        is_new_target_hit = bool(
+            is_target_hit and (prev_rate is None or prev_rate > target_price)
+        )
+
+        st_info = state_map.get(hid) or {"sold_out_streak": 0, "last_seen_ts": ""}
+        so_streak = int(st_info["sold_out_streak"])
+        if so_streak <= 0:
+            so_status = "ok"
+            so_badge = ""
+        elif so_streak < swap_threshold:
+            so_status = "suspected"
+            so_badge = f"⚠️ 疑似满房 ({so_streak}/{swap_threshold})"
+        else:
+            so_status = "exhausted"
+            so_badge = "❌ 已满房（暂无替补）"
 
         all_rates = []
         if latest_valid_row and latest_valid_row["raw_rates_json"]:
@@ -460,6 +691,11 @@ def build_state_payload(cfg: Dict[str, Any], include_secrets: bool = False) -> D
                 "is_new_low": is_new_low,
                 "is_drop_alert": is_drop_alert,
                 "is_target_hit": is_target_hit,
+                "is_new_target_hit": is_new_target_hit,
+                "sold_out_streak": so_streak,
+                "sold_out_threshold": swap_threshold,
+                "sold_out_status": so_status,
+                "sold_out_badge": so_badge,
                 "est_tax_inc_night": round(primary_rate * tax_rate) if primary_rate is not None else None,
                 "est_3n_pretax": round(primary_rate * nights) if primary_rate is not None else None,
                 "est_3n_total": round(primary_rate * tax_rate * nights) if primary_rate is not None else None,
@@ -472,9 +708,20 @@ def build_state_payload(cfg: Dict[str, Any], include_secrets: bool = False) -> D
     secrets = resolve_runtime_secrets(cfg)
     trip_live_count = sum(1 for h in hotels_out if h.get("primary_is_trip"))
     fallback_count = sum(1 for h in hotels_out if (h.get("primary_rate") is not None and not h.get("primary_is_trip")))
+    backups_cfg = cfg.get("backup_hotels") or {}
+    busan_backups = backups_cfg.get("busan") or []
+    seoul_backups = backups_cfg.get("seoul") or []
+    backup_summary = {
+        "busan_count": len(busan_backups),
+        "seoul_count": len(seoul_backups),
+        "busan_names": [b.get("name", "") for b in busan_backups],
+        "seoul_names": [b.get("name", "") for b in seoul_backups],
+        "threshold": swap_threshold,
+    }
     public_cfg: Dict[str, Any] = {
         "poll_interval_hours": cfg.get("poll_interval_hours", 3),
         "drop_alert_cny": cfg.get("drop_alert_cny", 40),
+        "sold_out_swap_threshold": swap_threshold,
         "push_mode": cfg.get("push_mode", "always"),
         "dashboard_url": secrets["dashboard_url"],
         "pushplus_configured": bool(secrets["pushplus_token"]),
@@ -490,6 +737,9 @@ def build_state_payload(cfg: Dict[str, Any], include_secrets: bool = False) -> D
         "trip_live_count": trip_live_count,
         "fallback_count": fallback_count,
         "latest_snapshot": latest_snap,
+        "latest_swaps": latest_swaps,
+        "recent_swaps": recent_swaps[:3],
+        "backup_summary": backup_summary,
         "snapshots": snapshots,
         "config": public_cfg,
         "hotels": hotels_out,
@@ -1389,6 +1639,7 @@ def render_wechat_chart_png(payload: Dict[str, Any], out_path: Path) -> None:
 
 def build_wechat_title(payload: Dict[str, Any], is_test: bool = False) -> str:
     hotels = payload.get("hotels") or []
+    latest_swaps = payload.get("latest_swaps") or []
     hits = [h["name"] for h in hotels if h.get("is_target_hit")]
     drops = [
         f"{h['name']}-¥{abs(int(round(h['prev_delta'])))}"
@@ -1396,7 +1647,10 @@ def build_wechat_title(payload: Dict[str, Any], is_test: bool = False) -> str:
         if h.get("is_drop_alert") and h.get("prev_delta") is not None
     ]
     prefix = "[测试] " if is_test else ""
-    if drops:
+    if latest_swaps:
+        sw = latest_swaps[0]
+        title = f"{prefix}🔄 满房自动替换: {sw['old_hotel_name']}→{sw['new_hotel_name']}"
+    elif drops:
         title = f"{prefix}携程系降价提醒: {' / '.join(drops[:2])}"
     elif hits:
         title = f"{prefix}携程系达标提醒: {' / '.join(hits[:2])}"
@@ -1426,7 +1680,12 @@ def _render_wechat_city_block(city_label: str, date_label: str, accent: str, hot
 
         delta = h.get("prev_delta")
         d_int = int(round(delta)) if delta is not None else 0
-        if d_int < 0 and h.get("is_target_hit"):
+        so_badge = h.get("sold_out_badge") or ""
+        if so_badge:
+            so_bg = "#fee2e2" if h.get("sold_out_status") == "exhausted" else "#fef3c7"
+            so_fg = "#991b1b" if h.get("sold_out_status") == "exhausted" else "#92400e"
+            d_badge = f'<b style="background:{so_bg};color:{so_fg};padding:1px 6px;border-radius:6px;font-size:10.5px">{html_lib.escape(so_badge)}</b> '
+        elif d_int < 0 and h.get("is_target_hit"):
             d_badge = f'<b style="background:#dcfce7;color:#047857;padding:1px 6px;border-radius:6px;font-size:10.5px">↓¥{abs(d_int)} 达标</b> '
         elif d_int < 0:
             d_badge = f'<b style="background:#dcfce7;color:#047857;padding:1px 6px;border-radius:6px;font-size:10.5px">↓¥{abs(d_int)}</b> '
@@ -1510,9 +1769,28 @@ def build_wechat_html_fragment(
     busan = [h for h in hotels if h["city"] == "busan"]
     seoul = [h for h in hotels if h["city"] == "seoul"]
 
+    latest_swaps = payload.get("latest_swaps") or []
+    swap_box = ""
+    if latest_swaps:
+        sw_lines = []
+        for sw in latest_swaps:
+            p_s = f" ¥{int(round(sw['new_primary_rate']))}/晚" if sw.get("new_primary_rate") else ""
+            sw_lines.append(
+                f'🔄 满房自动替换：原「{html_lib.escape(sw["old_hotel_name"])}」{html_lib.escape(sw["reason"])}，'
+                f'已自动替补「{html_lib.escape(sw["new_hotel_name"])}」{p_s}'
+            )
+        swap_box = (
+            '<div style="background:#eef2ff;border:1px solid #a5b4fc;border-radius:11px;padding:9px 11px;'
+            'margin-bottom:10px;font-size:12px;color:#312e81;font-weight:bold;line-height:1.5">'
+            + "<br/>".join(sw_lines)
+            + "</div>"
+        )
+
     alerts = []
     for h in hotels:
-        if h.get("is_drop_alert") and h.get("prev_delta") is not None:
+        if h.get("sold_out_badge"):
+            alerts.append(f'{h["name"]} {h["sold_out_badge"]}')
+        elif h.get("is_drop_alert") and h.get("prev_delta") is not None:
             alerts.append(f'{h["name"]} ↓¥{abs(int(round(h["prev_delta"])))}/晚')
         elif h.get("is_target_hit") and h.get("primary_rate") is not None:
             alerts.append(f'{h["name"]} 达标 ¥{int(round(h["primary_rate"]))}')
@@ -1522,7 +1800,7 @@ def build_wechat_html_fragment(
         alert_box = (
             '<div style="background:#ecfdf5;border:1px solid #6ee7b7;border-radius:11px;padding:8px 11px;'
             'margin-bottom:10px;font-size:12px;color:#065f46;font-weight:bold">'
-            f'价格提醒：{"；".join(html_lib.escape(a) for a in alerts)}</div>'
+            f'价格与房态提醒：{"；".join(html_lib.escape(a) for a in alerts)}</div>'
         )
 
     dash_footer_link = (
@@ -1539,6 +1817,7 @@ def build_wechat_html_fragment(
         '<div style="font-size:16.5px;font-weight:bold;margin:3px 0">釜山 3 晚 × 首尔 3 晚折线走势</div>'
         f'<div style="font-size:11px;color:#bfd4ea">更新 {upd_short} · 第 {snaps_cnt} 次 · 携程系 {trip_cnt}/{tc}</div>'
         '</div>'
+        f'{swap_box}'
         f'{alert_box}'
         f'{chart_block}'
         f'{_render_wechat_city_block("釜山 · 海云台", "1/24–1/27 · 3晚", "#0e7490", busan)}'
@@ -1657,15 +1936,24 @@ def send_notifications(
     sc_key = secrets["serverchan_sendkey"]
     dash_url = secrets["dashboard_url"]
     chart_img_url = secrets["chart_image_url"]
-    push_mode = (cfg.get("push_mode") or "always").strip()
+    push_mode_override = (os.environ.get("PUSH_MODE_OVERRIDE") or "").strip()
+    push_mode = push_mode_override or (cfg.get("push_mode") or "always").strip()
 
-    has_signal = any(
-        h.get("is_drop_alert") or h.get("is_target_hit") or h.get("is_new_low")
+    has_swap = bool(payload.get("latest_swaps"))
+    has_fresh_signal = has_swap or any(
+        h.get("is_drop_alert") or h.get("is_new_target_hit") or h.get("is_new_low")
         for h in payload.get("hotels") or []
     )
-    if not force_test and not force_push and push_mode == "drop_only" and not has_signal:
-        log_line("Push skipped: push_mode=drop_only and no drop/target/new-low triggered.")
-        return {"skipped": True, "reason": "drop_only_no_signal"}
+    has_any_signal = has_fresh_signal or any(
+        h.get("is_target_hit") for h in payload.get("hotels") or []
+    )
+    if not force_test and not force_push:
+        if push_mode == "fresh_signal_only" and not has_fresh_signal:
+            log_line("Push skipped: push_mode=fresh_signal_only and no fresh drop/new-low/swap triggered.")
+            return {"skipped": True, "reason": "fresh_signal_only_no_signal"}
+        if push_mode == "drop_only" and not has_any_signal:
+            log_line("Push skipped: push_mode=drop_only and no drop/target/new-low/swap triggered.")
+            return {"skipped": True, "reason": "drop_only_no_signal"}
 
     if not pp_token and not sc_key:
         log_line("Push skipped: neither PUSHPLUS_TOKEN nor SERVERCHAN_SENDKEY is configured.")
@@ -1776,15 +2064,21 @@ def run_fetch_cycle(
     total_count = len(cfg.get("hotels") or [])
     snapshot_id = None
 
+    swaps_performed: List[Dict[str, Any]] = []
     if do_fetch:
         log_line(f"Starting live price fetch for {total_count} hotels...")
-        snapshot_id, success_count, total_count = poll_and_store(cfg, note=note)
+        snapshot_id, success_count, total_count, swaps_performed = poll_and_store(cfg, note=note)
 
     payload, wechat_chars = render_all_outputs(cfg)
 
     push_results = None
-    if do_push or force_test_push or force_push:
-        push_results = send_notifications(cfg, payload, force_test=force_test_push, force_push=force_push)
+    if do_push or force_test_push or force_push or swaps_performed:
+        push_results = send_notifications(
+            cfg,
+            payload,
+            force_test=force_test_push,
+            force_push=(force_push or bool(swaps_performed)),
+        )
 
     elapsed = round(time.time() - t0, 2)
     return {
@@ -1792,6 +2086,7 @@ def run_fetch_cycle(
         "snapshot_id": snapshot_id,
         "success_count": success_count,
         "total_count": total_count,
+        "swaps": swaps_performed,
         "wechat_chars": wechat_chars,
         "elapsed_sec": elapsed,
         "push_results": push_results,
