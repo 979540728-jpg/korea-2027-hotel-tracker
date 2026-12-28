@@ -1,9 +1,10 @@
-name: Korea 2027 Hotel 6h Price Tracker
+name: Korea 2027 Hotel 3h Price Tracker
 
 on:
   schedule:
-    # Exact 00:05, 06:05, 12:05, 18:05 Asia/Shanghai (UTC+8)
-    - cron: '5 4,10,16,22 * * *'
+    # Exact every 3 hours Asia/Shanghai (UTC+8):
+    # 00:05, 03:05, 06:05, 09:05, 12:05, 15:05, 18:05, 21:05 CST
+    - cron: '5 1,4,7,10,13,16,19,22 * * *'
   workflow_dispatch:
     inputs:
       force_push:
@@ -41,7 +42,7 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Fetch live OTA prices and render charts/dashboard
+      - name: Fetch live OTA prices (Trip.com primary) and render charts/dashboard
         env:
           DASHBOARD_URL: ${{ secrets.DASHBOARD_URL }}
         run: python fetch_prices.py --no-push
@@ -55,7 +56,7 @@ jobs:
             echo "No price/artifact changes to commit."
           else
             TS=$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M')
-            git commit -m "chore(prices): update 8-hotel snapshot ($TS CST)"
+            git commit -m "chore(prices): update 8-hotel 3h Trip.com snapshot ($TS CST)"
             git pull --rebase origin main || true
             git push origin HEAD:main
           fi

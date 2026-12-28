@@ -34,33 +34,25 @@ function Escape-Xml([string]$s) {
     return [System.Security.SecurityElement]::Escape($s)
 }
 
+$Times = @('00:05:00','03:05:00','06:05:00','09:05:00','12:05:00','15:05:00','18:05:00','21:05:00')
+$TriggersXml = ($Times | ForEach-Object {
+@"
+    <CalendarTrigger>
+      <StartBoundary>${Today}T${_}</StartBoundary>
+      <Enabled>true</Enabled>
+      <ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>
+    </CalendarTrigger>
+"@
+}) -join "`n"
+
 $XmlContent = @"
 <?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>Silent 6-hour live OTA price tracker (00:05/06:05/12:05/18:05) for 2027 Korea Winter Busan and Seoul hotels</Description>
+    <Description>Silent 3-hour live Trip.com-primary OTA price tracker (00:05/03:05/06:05/09:05/12:05/15:05/18:05/21:05) for 2027 Korea Winter Busan and Seoul hotels</Description>
   </RegistrationInfo>
   <Triggers>
-    <CalendarTrigger>
-      <StartBoundary>${Today}T00:05:00</StartBoundary>
-      <Enabled>true</Enabled>
-      <ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>
-    </CalendarTrigger>
-    <CalendarTrigger>
-      <StartBoundary>${Today}T06:05:00</StartBoundary>
-      <Enabled>true</Enabled>
-      <ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>
-    </CalendarTrigger>
-    <CalendarTrigger>
-      <StartBoundary>${Today}T12:05:00</StartBoundary>
-      <Enabled>true</Enabled>
-      <ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>
-    </CalendarTrigger>
-    <CalendarTrigger>
-      <StartBoundary>${Today}T18:05:00</StartBoundary>
-      <Enabled>true</Enabled>
-      <ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>
-    </CalendarTrigger>
+$TriggersXml
   </Triggers>
   <Principals>
     <Principal id="Author">
@@ -107,7 +99,7 @@ try {
         throw "schtasks /Create failed with exit code $LASTEXITCODE"
     }
     Write-Host "`nScheduled task '$TaskName' registered successfully!" -ForegroundColor Green
-    Write-Host "Triggers: Daily 00:05 / 06:05 / 12:05 / 18:05 (silent pythonw.exe, StartWhenAvailable=true)" -ForegroundColor Green
+    Write-Host "Triggers: Daily every 3 hours (00:05/03:05/06:05/09:05/12:05/15:05/18:05/21:05, silent pythonw.exe, StartWhenAvailable=true)" -ForegroundColor Green
     & schtasks.exe /Query /TN $TaskName /FO LIST
 } finally {
     if (Test-Path $TempXml) { Remove-Item $TempXml -Force -ErrorAction SilentlyContinue }

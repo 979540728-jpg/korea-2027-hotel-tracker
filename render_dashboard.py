@@ -448,6 +448,29 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
       border-radius: 50%;
       flex-shrink: 0;
     }}
+    .swatch-line {{
+      width: 16px;
+      height: 0;
+      border-top: 3px solid currentColor;
+      flex-shrink: 0;
+      border-radius: 2px;
+    }}
+    .swatch-line.dashed {{
+      border-top-style: dashed;
+    }}
+    .legend-ref-tag {{
+      font-size: 10px;
+      padding: 1px 5px;
+      border-radius: 6px;
+      background: var(--warn-soft);
+      color: #92400e;
+      font-weight: 700;
+    }}
+    .mini-badge.trip {{
+      background: rgba(2, 132, 199, 0.12);
+      border-color: rgba(2, 132, 199, 0.32);
+      color: #0369a1;
+    }}
     .svg-box {{
       position: relative;
       width: 100%;
@@ -831,12 +854,12 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
         <div style="flex:1;min-width:250px;">
           <div class="hero-badges">
             <span class="pill">2027/01/24 – 01/30 · 2成人1间 · CNY</span>
-            <span class="pill">每 6 小时静默巡检 (00:05 / 06:05 / 12:05 / 18:05)</span>
-            <span id="server-pill" class="pill pill-offline"><span class="dot-offline"></span><span>检测本地服务中...</span></span>
+            <span class="pill">每 3 小时巡检 (00/03/06/09/12/15/18/21:05)</span>
+            <span id="server-pill" class="pill pill-offline"><span class="dot-offline"></span><span>检测运行模式中...</span></span>
           </div>
-          <h1>2027 韩国冬日酒店价格折线看板</h1>
+          <h1>2027 韩国冬日酒店 3h 携程系价格折线看板</h1>
           <p class="hero-sub">
-            实时追踪釜山海云台 4 家（1/24–27 · 3晚）与首尔精选 4 家（1/27–30 · 3晚）的 OTA 最低基础房报价趋势；一键切换税前 / 预估含税 / 3晚总价，直达预填日期的双床房页面。
+            主线追踪携程系 <strong>Trip.com (CtripTA)</strong> 实时税前均价（实线）；暂缺 Trip.com 报价的酒店以<strong>虚线</strong>标注参考平台底价；点每家卡片「<strong>国内携程</strong>」按钮一键跳转中国携程核会员价与双床房型。
           </p>
         </div>
         <div class="hero-stats">
@@ -911,11 +934,11 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
 
     <!-- Methodology & Caveat Footer -->
     <footer class="footer-note">
-      <h3>数据口径与双床房核验说明</h3>
+      <h3>数据口径与国内携程双床房核验说明</h3>
       <ul>
-        <li><strong>实时行情趋势说明：</strong>数据源为 <code>data.xotelo.com</code> 聚合接口（<code>currency=CNY&amp;adults=2&amp;rooms=1</code>），返回各 OTA 当前最低可订基础房型的<strong>每晚税前均价</strong>，用来精准捕捉淡旺季波动、放房降价与各平台差价。</li>
+        <li><strong>主线携程系追踪（实线 vs 虚线）：</strong>中国国内携程（<code>hotels.ctrip.com</code> / <code>m.ctrip.com</code>）对未登录自动读取启用了反爬加密与滑块校验。本看板严格零绕过，通过 <code>data.xotelo.com</code> 主线追踪同集团 <strong>Trip.com (CtripTA)</strong> 实时 2 成人 1 间税前均价（<strong>实线</strong>）；当日暂缺 Trip.com 报价的酒店（如 L7 海云台、威斯汀朝鲜）自动回退最低可用 OTA 并以<strong>虚线</strong>与黄色标签明确标注参考平台底价。</li>
         <li><strong>预估税费口径：</strong>釜山 L7 / Shilla Stay 及首尔 4 家按韩国常规 <strong>+10% 增值税 (×1.10)</strong> 估算；釜山 Grand Josun 与威斯汀朝鲜按五星级常规 <strong>+21%（10% 服务费 + 10% 增值税复利，×1.21）</strong> 估算。</li>
-        <li><strong>双床房（Twin）核验：</strong>API 最低价不区分大床/双床，实际下单请点击每家酒店卡片底部的 <strong>Booking / Trip.com / Agoda / 官网</strong> 直达按钮（已预填 2027 年日期与 2 成人 1 间），按卡片内的「必搜双床房型名」锁房。</li>
+        <li><strong>1 键跳转中国国内携程：</strong>每家卡片首位均提供预填 2027 年日期与中文酒店名的<strong>国内携程（手机 H5 / 电脑版）</strong>直达链接，点击即可登录核验国内携程会员价、领券价及 Twin 双床库存。</li>
       </ul>
     </footer>
   </div>
@@ -954,9 +977,9 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
             <input id="inp-drop-cny" type="number" min="5" max="500" step="5" value="40" />
           </div>
           <div class="field">
-            <label for="inp-push-mode">定时 6h 推送策略</label>
+            <label for="inp-push-mode">定时 3h 推送策略</label>
             <select id="inp-push-mode">
-              <option value="always">每次 6h 巡检都推行情卡</option>
+              <option value="always">每次 3h 巡检都推行情卡</option>
               <option value="drop_only">仅降价 / 新低 / 达标时推送</option>
             </select>
           </div>
@@ -1100,7 +1123,7 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
         linkWx.style.display = 'inline-flex';
       }} else if (mode === 'cloud') {{
         pill.className = 'pill pill-live';
-        pill.innerHTML = '<span class="dot-pulse"></span><span>云端每 6 小时自动更新 · GitHub Actions</span>';
+        pill.innerHTML = '<span class="dot-pulse"></span><span>云端每 3 小时自动更新 · GitHub Actions</span>';
         localEls.forEach(el => {{ el.style.display = 'none'; }});
         linkPng.style.display = 'inline-flex';
         linkWx.style.display = 'none';
@@ -1266,8 +1289,9 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
       const latest = DATA.latest_snapshot || {{}};
       const shortTime = latest.fetched_at ? latest.fetched_at.slice(5, 16) : '--';
       document.getElementById('stat-updated').textContent = shortTime;
-      document.getElementById('stat-health').textContent =
-        latest.total_count ? (latest.success_count + '/' + latest.total_count + ' 正常') : '--';
+      const tripCnt = DATA.trip_live_count != null ? DATA.trip_live_count : 0;
+      const totCnt = latest.total_count || (DATA.hotels || []).length || 8;
+      document.getElementById('stat-health').textContent = 'Trip ' + tripCnt + '/' + totCnt + ' (余参考)';
       document.getElementById('stat-snaps').textContent = (DATA.snapshot_count || 0) + ' 次';
       document.getElementById('alert-threshold-label').textContent =
         '降价阈值 ≥ ¥' + ((DATA.config && DATA.config.drop_alert_cny) || 40) + '/晚';
@@ -1277,22 +1301,23 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
       const hotels = DATA.hotels || [];
       const alerts = [];
       hotels.forEach(h => {{
-        if (h.is_target_hit && h.min_rate != null) {{
-          alerts.push(`<span class="alert-chip good">达标 · ${{esc(h.name)}} 现价 ${{fmtCny(transformVal(h.min_rate, h))}} (目标税前 ¥${{h.target_price_cny}})</span>`);
+        const pr = h.primary_rate != null ? h.primary_rate : h.min_rate;
+        if (h.is_target_hit && pr != null) {{
+          alerts.push(`<span class="alert-chip good">达标 · ${{esc(h.name)}} 现价 ${{fmtCny(transformVal(pr, h))}} (目标税前 ¥${{h.target_price_cny}})</span>`);
         }}
         if (h.is_drop_alert && h.prev_delta != null) {{
           alerts.push(`<span class="alert-chip good">大降 · ${{esc(h.name)}} 较上次降 ¥${{Math.abs(Math.round(h.prev_delta))}}/晚</span>`);
         }} else if (h.is_new_low && (DATA.snapshot_count || 0) >= 2) {{
-          alerts.push(`<span class="alert-chip good">新低 · ${{esc(h.name)}} 创追踪期新低 ${{fmtCny(transformVal(h.min_rate, h))}}</span>`);
+          alerts.push(`<span class="alert-chip good">新低 · ${{esc(h.name)}} 创追踪期新低 ${{fmtCny(transformVal(pr, h))}}</span>`);
         }}
       }});
       const alertEl = document.getElementById('alert-list');
       if (alerts.length) {{
         alertEl.innerHTML = alerts.join('');
       }} else if ((DATA.snapshot_count || 0) <= 1) {{
-        alertEl.innerHTML = `<span class="alert-chip warn">首日基准已建立：暂未产生跨周期跌价对比，系统将在下个 6 小时节点自动追加折线并监测降价。</span>`;
+        alertEl.innerHTML = `<span class="alert-chip warn">首日基准已建立：系统将在每 3 小时节点自动追加折线并监测降价。</span>`;
       }} else {{
-        alertEl.innerHTML = `<span class="alert-chip">暂无单次跌超 ¥${{(DATA.config && DATA.config.drop_alert_cny) || 40}} 或触发目标价的酒店，持续 6 小时监控中。</span>`;
+        alertEl.innerHTML = `<span class="alert-chip">暂无单次跌超 ¥${{(DATA.config && DATA.config.drop_alert_cny) || 40}} 或触发目标价的酒店，持续每 3 小时云端监控中。</span>`;
       }}
 
       const busan = hotels.filter(h => h.city === 'busan' && h.est_3n_total != null);
@@ -1357,11 +1382,12 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
       const plotW = W - padL - padR;
       const plotH = H - padT - padB;
 
-      // Gather Y range
+      // Gather Y range (primary_rate = Trip.com first, fallback reference OTA)
       const vals = [];
       hotels.forEach(h => {{
         (h.history || []).forEach(pt => {{
-          const tv = transformVal(pt.min_rate, h);
+          const rawP = pt.primary_rate != null ? pt.primary_rate : pt.min_rate;
+          const tv = transformVal(rawP, h);
           if (tv != null) vals.push(tv);
         }});
         if (STATE.showTargets && h.target_price_cny > 0) {{
@@ -1418,23 +1444,24 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
         const xm = xOf(0);
         svgParts.push(`<line x1="${{xm.toFixed(1)}}" y1="${{padT}}" x2="${{xm.toFixed(1)}}" y2="${{H - padB}}" stroke="#cbd5e1" stroke-width="1.2" stroke-dasharray="4 4" />`);
         svgParts.push(`<rect x="${{(xm - 118).toFixed(1)}}" y="${{padT + 4}}" width="236" height="22" rx="11" fill="#eff6ff" stroke="#bfdbfe" />`);
-        svgParts.push(`<text x="${{xm.toFixed(1)}}" y="${{padT + 19}}" text-anchor="middle" fill="#1d4ed8" font-size="11" font-weight="700">首日基准快照 · 每 6 小时自动延展折线</text>`);
+        svgParts.push(`<text x="${{xm.toFixed(1)}}" y="${{padT + 19}}" text-anchor="middle" fill="#1d4ed8" font-size="11" font-weight="700">首日基准快照 · 每 3 小时自动延展折线</text>`);
       }}
 
-      // Series lines & dots
+      // Series lines & dots: SOLID for Trip.com (携程系), DASHED (6 4) for fallback reference OTA
       const snapIndexMap = {{}};
       snaps.forEach((s, i) => {{ snapIndexMap[s.id] = i; }});
 
-      // Compute dot positions with subtle X jitter if two dots are within 7px vertically on same snapshot
       const dotBuckets = {{}};
-      hotels.forEach((h, hIdx) => {{
+      hotels.forEach((h) => {{
         const isDim = focusId && focusId !== h.id;
         const opacity = isDim ? 0.16 : 1;
+        const isTrip = !!h.primary_is_trip;
         const pts = (h.history || [])
-          .filter(pt => pt.min_rate != null && snapIndexMap[pt.snapshot_id] != null)
+          .filter(pt => (pt.primary_rate != null || pt.min_rate != null) && snapIndexMap[pt.snapshot_id] != null)
           .map(pt => {{
             const sIdx = snapIndexMap[pt.snapshot_id];
-            const val = transformVal(pt.min_rate, h);
+            const rawP = pt.primary_rate != null ? pt.primary_rate : pt.min_rate;
+            const val = transformVal(rawP, h);
             return {{ sIdx, x: xOf(sIdx), y: yOf(val), val, pt }};
           }});
 
@@ -1450,15 +1477,20 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
           const px = p.x + dx;
           svgParts.push(`<line x1="${{padL + 10}}" y1="${{p.y.toFixed(1)}}" x2="${{px.toFixed(1)}}" y2="${{p.y.toFixed(1)}}" stroke="${{h.color}}" stroke-opacity="${{(opacity * 0.35).toFixed(2)}}" stroke-width="2" stroke-dasharray="3 4" />`);
           svgParts.push(`<circle cx="${{px.toFixed(1)}}" cy="${{p.y.toFixed(1)}}" r="8.5" fill="${{h.color}}" fill-opacity="${{(opacity * 0.18).toFixed(2)}}" />`);
-          svgParts.push(`<circle cx="${{px.toFixed(1)}}" cy="${{p.y.toFixed(1)}}" r="5.5" fill="${{h.color}}" stroke="#ffffff" stroke-width="2.2" opacity="${{opacity}}" />`);
+          svgParts.push(`<circle cx="${{px.toFixed(1)}}" cy="${{p.y.toFixed(1)}}" r="5.5" fill="${{isTrip ? h.color : '#ffffff'}}" stroke="${{isTrip ? '#ffffff' : h.color}}" stroke-width="2.4" opacity="${{opacity}}" />`);
         }} else if (pts.length >= 2) {{
           const d = pts.map((p, i) => (i === 0 ? 'M' : 'L') + p.x.toFixed(1) + ',' + p.y.toFixed(1)).join(' ');
-          svgParts.push(`<path d="${{d}}" fill="none" stroke="${{h.color}}" stroke-width="${{focusId === h.id ? 3.5 : 2.6}}" stroke-linecap="round" stroke-linejoin="round" opacity="${{opacity}}" />`);
+          const dashAttr = isTrip ? '' : ' stroke-dasharray="6 4"';
+          svgParts.push(`<path d="${{d}}" fill="none" stroke="${{h.color}}" stroke-width="${{focusId === h.id ? 3.5 : 2.7}}"${{dashAttr}} stroke-linecap="round" stroke-linejoin="round" opacity="${{opacity}}" />`);
           const showAllDots = pts.length <= 28;
           pts.forEach((p, idx) => {{
             if (showAllDots || idx === pts.length - 1) {{
               const isLast = idx === pts.length - 1;
-              svgParts.push(`<circle cx="${{p.x.toFixed(1)}}" cy="${{p.y.toFixed(1)}}" r="${{isLast ? 5.2 : 3.4}}" fill="${{h.color}}" stroke="#ffffff" stroke-width="${{isLast ? 2 : 1.4}}" opacity="${{opacity}}" />`);
+              if (isTrip) {{
+                svgParts.push(`<circle cx="${{p.x.toFixed(1)}}" cy="${{p.y.toFixed(1)}}" r="${{isLast ? 5.2 : 3.4}}" fill="${{h.color}}" stroke="#ffffff" stroke-width="${{isLast ? 2 : 1.4}}" opacity="${{opacity}}" />`);
+              }} else {{
+                svgParts.push(`<circle cx="${{p.x.toFixed(1)}}" cy="${{p.y.toFixed(1)}}" r="${{isLast ? 5.2 : 3.4}}" fill="#ffffff" stroke="${{h.color}}" stroke-width="${{isLast ? 2.4 : 1.8}}" opacity="${{opacity}}" />`);
+              }}
             }}
           }});
         }}
@@ -1493,12 +1525,16 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
       const legendHTML = hotels.map(h => {{
         const isFocused = focusId === h.id;
         const isDim = focusId && focusId !== h.id;
-        const curVal = transformVal(h.min_rate, h);
+        const rawP = h.primary_rate != null ? h.primary_rate : h.min_rate;
+        const curVal = transformVal(rawP, h);
+        const isTrip = !!h.primary_is_trip;
+        const refTag = isTrip ? '' : `<span class="legend-ref-tag">参考${{esc((h.primary_source || 'OTA').replace('.com',''))}}</span>`;
         return `
           <button type="button" class="legend-chip ${{isFocused ? 'focused' : ''}} ${{isDim ? 'dim' : ''}}" onclick="toggleFocusHotel('${{city}}','${{esc(h.id)}}')">
-            <span class="swatch" style="background:${{esc(h.color)}};"></span>
+            <span class="swatch-line ${{isTrip ? '' : 'dashed'}}" style="color:${{esc(h.color)}};"></span>
             <span>${{esc(h.name)}}</span>
             <strong class="tabular" style="color:${{esc(h.color)}};">${{fmtCny(curVal)}}</strong>
+            ${{refTag}}
           </button>
         `;
       }}).join('');
@@ -1511,7 +1547,7 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
                 <span class="city-tag" style="background:${{pillColor}};">${{cityTitle}}</span>
                 <span>${{dateSpan}}</span>
               </h2>
-              <div class="chart-meta">${{taxSummary}} · 当前口径：<strong>${{modeUnitLabel()}}</strong>（点击下方酒店名可单独高亮曲线，悬停/点击图表查看详情）</div>
+              <div class="chart-meta">${{taxSummary}} · <strong>实线=Trip.com(携程系) / 虚线=参考底价</strong> · 当前口径：<strong>${{modeUnitLabel()}}</strong></div>
             </div>
           </div>
           <div class="legend-bar">${{legendHTML}}</div>
@@ -1538,8 +1574,10 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
       const hotels = (DATA.hotels || []).filter(h => h.city === city);
       const rows = hotels.map(h => {{
         const pt = (h.history || []).find(p => p.snapshot_id === snap.id);
-        const val = pt ? transformVal(pt.min_rate, h) : null;
-        return {{ h, pt, val }};
+        const rawP = pt ? (pt.primary_rate != null ? pt.primary_rate : pt.min_rate) : null;
+        const val = pt ? transformVal(rawP, h) : null;
+        const src = pt ? (pt.primary_is_trip ? 'Trip.com' : ('缺Trip·参考' + (pt.primary_source || pt.min_vendor || 'OTA').replace('.com',''))) : '';
+        return {{ h, pt, val, src }};
       }}).sort((a, b) => (a.val == null ? 9e9 : a.val) - (b.val == null ? 9e9 : b.val));
 
       const tip = document.getElementById('tip-' + city);
@@ -1547,8 +1585,8 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
         <div class="tt-time">${{esc(snap.fetched_at)}} · ${{modeUnitLabel()}}</div>
         ${{rows.map(r => `
           <div class="tt-row">
-            <span class="tt-name"><span class="swatch" style="background:${{esc(r.h.color)}};"></span>${{esc(r.h.name)}}</span>
-            <span class="tt-val tabular">${{fmtCny(r.val)}}<span class="tt-ota">${{r.pt && r.pt.min_vendor ? esc(r.pt.min_vendor.replace('.com','')) : ''}}</span></span>
+            <span class="tt-name"><span class="swatch-line ${{r.h.primary_is_trip ? '' : 'dashed'}}" style="color:${{esc(r.h.color)}};width:12px;"></span>${{esc(r.h.name)}}</span>
+            <span class="tt-val tabular">${{fmtCny(r.val)}}<span class="tt-ota">${{esc(r.src)}}</span></span>
           </div>
         `).join('')}}
       `;
@@ -1608,7 +1646,13 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
     }}
 
     function renderHotelCard(h) {{
-      const mainVal = transformVal(h.min_rate, h);
+      const rawP = h.primary_rate != null ? h.primary_rate : h.min_rate;
+      const mainVal = transformVal(rawP, h);
+      const isTrip = !!h.primary_is_trip;
+      const srcBadge = isTrip
+        ? '<span class="mini-badge trip">Trip.com (携程系实线)</span>'
+        : `<span class="mini-badge warn">缺 Trip.com · 参考 ${{esc((h.primary_source || 'OTA').replace('.com',''))}} (虚线)</span>`;
+
       const delta = h.prev_delta;
       let deltaBadge = '<span class="mini-badge">首日基准</span>';
       if (delta != null) {{
@@ -1626,21 +1670,26 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
 
       const rates = (h.all_rates || []).slice(0, 7);
       const otaHTML = rates.length
-        ? rates.map((r, i) => `
-            <span class="ota-chip tabular ${{i === 0 ? 'best' : ''}}">
-              ${{esc(r.name || r.code)}} · ${{fmtCny(transformVal(r.rate, h))}}
-            </span>
-          `).join('')
+        ? rates.map((r, i) => {{
+            const isTripOta = /trip|ctrip/i.test((r.code || '') + ' ' + (r.name || ''));
+            const cls = isTripOta ? 'best' : '';
+            return `
+              <span class="ota-chip tabular ${{cls}}">
+                ${{esc(r.name || r.code)}}${{isTripOta ? ' ★主线' : ''}} · ${{fmtCny(transformVal(r.rate, h))}}
+              </span>
+            `;
+          }}).join('')
         : '<span class="ota-chip">本次暂未返回 OTA 报价</span>';
 
       const urls = h.twin_booking_urls || {{}};
       return `
-        <article class="hcard" style="border-left-color:${{esc(h.color)}};">
+        <article class="hcard" style="border-left-color:${{esc(h.color)}};${{isTrip ? '' : 'border-left-style:dashed;'}}">
           <div class="hcard-top">
             <div style="min-width:0;">
               <h3 class="hcard-name">${{esc(h.name)}}</h3>
               <div class="hcard-en">${{esc(h.name_en)}} · ${{esc(h.tier_tag || '')}}</div>
               <div class="hcard-badges">
+                ${{srcBadge}}
                 ${{deltaBadge}}
                 ${{targetBadge}}
                 ${{newLowBadge}}
@@ -1649,14 +1698,14 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
             </div>
             <div class="price-block">
               <div class="price-main tabular" style="color:${{esc(h.color)}};">${{fmtCny(mainVal)}}</div>
-              <div class="price-unit">${{modeUnitLabel()}} · 最低 ${{esc((h.min_vendor || '--').replace('.com',''))}}</div>
+              <div class="price-unit">${{modeUnitLabel()}} · ${{isTrip ? 'Trip.com' : '参考 ' + esc((h.primary_source || '--').replace('.com',''))}}</div>
             </div>
           </div>
 
           <div class="price-subgrid tabular">
             <div>
-              <div class="ps-k">税前最低/晚</div>
-              <div class="ps-v">${{fmtCny(h.min_rate)}}</div>
+              <div class="ps-k">${{isTrip ? 'Trip.com 税前/晚' : '参考税前/晚'}}</div>
+              <div class="ps-v">${{fmtCny(rawP)}}</div>
             </div>
             <div>
               <div class="ps-k">预估含税/晚</div>
@@ -1670,7 +1719,7 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
 
           <div>
             <div style="font-size:11.5px;color:var(--muted);font-weight:600;margin-bottom:5px;">
-              实时 OTA 比价（${{h.ota_count || 0}} 家渠道 · 按当前「${{modeUnitLabel()}}」口径显示）
+              实时 OTA 参考（${{h.ota_count || 0}} 家渠道 · 按当前「${{modeUnitLabel()}}」显示）
             </div>
             <div class="ota-wrap">${{otaHTML}}</div>
           </div>
@@ -1678,14 +1727,16 @@ def build_dashboard_html(payload: Dict[str, Any]) -> str:
           <div class="twin-box">
             <strong>必搜双床房型：</strong>${{esc(h.twin_room_hint || 'Twin Room (2 Single)')}}
             <div style="font-size:11px;color:var(--muted);margin-top:2px;">
-              注：上方曲线追踪各 OTA 最低基础房(2A/1R)行情，请点下方链接实查双床库存与含税结算价。
+              注：点下方首位「国内携程」一键跳中国携程核验会员券后价与双床房库存。
             </div>
           </div>
 
           <div class="links-row">
             <div class="link-group">
-              ${{urls.booking ? `<a class="ota-link primary-link" href="${{esc(urls.booking)}}" target="_blank" rel="noopener">Booking 查双床</a>` : ''}}
+              ${{urls.ctrip_mobile ? `<a class="ota-link primary-link" href="${{esc(urls.ctrip_mobile)}}" target="_blank" rel="noopener">国内携程(手机)</a>` : ''}}
+              ${{urls.ctrip_pc ? `<a class="ota-link" href="${{esc(urls.ctrip_pc)}}" target="_blank" rel="noopener">携程电脑版</a>` : ''}}
               ${{urls.trip ? `<a class="ota-link" href="${{esc(urls.trip)}}" target="_blank" rel="noopener">Trip.com</a>` : ''}}
+              ${{urls.booking ? `<a class="ota-link" href="${{esc(urls.booking)}}" target="_blank" rel="noopener">Booking</a>` : ''}}
               ${{urls.agoda ? `<a class="ota-link" href="${{esc(urls.agoda)}}" target="_blank" rel="noopener">Agoda</a>` : ''}}
               ${{urls.official ? `<a class="ota-link" href="${{esc(urls.official)}}" target="_blank" rel="noopener">官网</a>` : ''}}
             </div>

@@ -31,25 +31,25 @@ from fetch_prices import (
 LOCK = threading.Lock()
 
 
-def _background_6h_scheduler(stop_event: threading.Event) -> None:
-    """Fallback in-process 6h poller while server.py is open; skips if DB already polled recently."""
+def _background_3h_scheduler(stop_event: threading.Event) -> None:
+    """Fallback in-process 3h poller while server.py is open; skips if DB already polled recently."""
     while not stop_event.wait(60.0):
         try:
             cfg = load_config()
-            interval_sec = max(1, int(cfg.get("poll_interval_hours") or 6)) * 3600
+            interval_sec = max(1, int(cfg.get("poll_interval_hours") or 3)) * 3600
             payload = build_state_payload(cfg)
             latest = payload.get("latest_snapshot")
             now_ts = int(now_shanghai().timestamp())
             last_ts = int(latest["fetched_ts"]) if latest else 0
-            # Trigger on wall-clock slots (00:05/06:05/12:05/18:05) or if >6h overdue
+            # Trigger on 3h wall-clock slots (00/03/06/09/12/15/18/21:05) or if >3h overdue
             dt = now_shanghai()
-            is_slot = (dt.hour in (0, 6, 12, 18)) and (5 <= dt.minute <= 10)
-            if (is_slot and (now_ts - last_ts) >= 3600) or (last_ts > 0 and (now_ts - last_ts) >= interval_sec):
+            is_slot = (dt.hour in (0, 3, 6, 9, 12, 15, 18, 21)) and (5 <= dt.minute <= 10)
+            if (is_slot and (now_ts - last_ts) >= 1800) or (last_ts > 0 and (now_ts - last_ts) >= interval_sec):
                 with LOCK:
-                    log_line("Background server 6h scheduler triggering poll...")
-                    run_fetch_cycle(do_fetch=True, do_push=True, note="server-6h-timer")
+                    log_line("Background server 3h scheduler triggering poll...")
+                    run_fetch_cycle(do_fetch=True, do_push=True, note="server-3h-timer")
         except Exception as exc:
-            log_line(f"Background 6h scheduler error: {exc}")
+            log_line(f"Background 3h scheduler error: {exc}")
 
 
 def _apply_config_updates(cfg: Dict[str, Any], body: Dict[str, Any]) -> Dict[str, Any]:
@@ -210,7 +210,7 @@ def main() -> int:
 
     httpd = ThreadingHTTPServer((host, port), TrackerHandler)
     stop_event = threading.Event()
-    sched_thread = threading.Thread(target=_background_6h_scheduler, args=(stop_event,), daemon=True)
+    sched_thread = threading.Thread(target=_background_3h_scheduler, args=(stop_event,), daemon=True)
     sched_thread.start()
     log_line(f"Dashboard server listening on http://{host}:{port}")
     try:
